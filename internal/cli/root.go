@@ -19,7 +19,7 @@ func NewCommand() *cobra.Command {
 }
 
 func newCommand(resolveInspection configInspectionInputs) *cobra.Command {
-	var awsRole, awsProfile string
+	var awsRole, awsProfile, awsPolicy string
 	root := &cobra.Command{
 		Use:               "opencode-sandbox",
 		Short:             "Launch a coding agent in an isolated VM for the current directory (default: OpenCode)",
@@ -28,19 +28,23 @@ func newCommand(resolveInspection configInspectionInputs) *cobra.Command {
 		SilenceErrors:     true, // Execute handles errors once, including runtime failures.
 		PersistentPreRunE: configureConsoleLogging,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			var role, profile *string
+			var role, profile, policy *string
 			if cmd.Flags().Changed("aws-role") {
 				role = &awsRole
 			}
 			if cmd.Flags().Changed("aws-profile") {
 				profile = &awsProfile
 			}
-			return launch(cmd.Context(), role, profile)
+			if cmd.Flags().Changed("aws-policy") {
+				policy = &awsPolicy
+			}
+			return launch(cmd.Context(), role, profile, policy)
 		},
 	}
 	root.PersistentFlags().String("console-log-level", "", "Minimum stderr log level: debug, info, warn, or error (default info; overrides config)")
 	root.Flags().StringVar(&awsRole, "aws-role", "", "IAM role ARN to assume for this session (optional)")
-	root.Flags().StringVar(&awsProfile, "aws-profile", "", "Optional host AWS source profile (requires a role via config or --aws-role)")
+	root.Flags().StringVar(&awsProfile, "aws-profile", "", "Optional host AWS source profile (requires a configured role, --aws-role, or --aws-policy)")
+	root.Flags().StringVar(&awsPolicy, "aws-policy", "", "IAM JSON policy file to scope down the host AWS session")
 	root.AddCommand(newListCommand(), newRemoveCommand(), newPruneCommand(), newConfigCommand(resolveInspection), newDiagnosticsCommand(), newSnapshotCommand(), newSecretCommand(), newGatewayCommand(), newStateCommand())
 	return root
 }

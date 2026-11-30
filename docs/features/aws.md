@@ -1,12 +1,17 @@
-# AWS role credentials
+# AWS credentials
 
-Let a guest tool use AWS without sharing your host's long-lived credentials.
-You choose a role, and the guest gets temporary credentials for that role.
+Give the guest temporary AWS credentials without sharing your host credentials.
+**Choose either `--aws-role` or `--aws-policy` for a launch. You cannot pass both.**
 
-1. [Choose an AWS role](#choose-an-aws-role)
-2. [Use AWS inside the VM](#use-aws-inside-the-vm)
+- [Assume an IAM role](#assume-an-iam-role) (`--aws-role`): the guest gets
+  credentials for the role you choose, with that role's permissions.
+- [Limit your current AWS session with a policy](#limit-your-current-aws-session-with-a-policy)
+  (`--aws-policy`): the guest keeps your current AWS identity and can only do
+  what both your current session and the task policy allow.
 
-## Choose an AWS role
+Either option lets you [use AWS inside the VM](#use-aws-inside-the-vm).
+
+## Assume an IAM role
 
 Add the role to global `config.toml` or an approved `.opencode-sandbox.toml`:
 
@@ -30,6 +35,41 @@ opencode-sandbox --aws-role arn:aws:iam::123456789012:role/SandboxReadOnly \
 - The guest can **read and use the temporary credentials**. Choose a narrowly
   scoped role, preferably read-only. Don't give the guest your host credentials.
 
+## Limit your current AWS session with a policy
+
+Use `--aws-policy` to narrow your current permissions for a task without
+assuming another role. Sign in on the host first. Your profile must provide
+temporary AWS credentials and allow `sts:GetScopedCredentials`. If you omit `--aws-profile`,
+the launcher uses the configured profile or the host's default credentials.
+
+For example, save this as `task-policy.json` and replace `my-bucket` with your
+bucket name. This permits reading objects in the bucket if your host session
+already has that permission.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::my-bucket/*"
+    }
+  ]
+}
+```
+
+```sh
+opencode-sandbox --aws-profile my-sso-profile --aws-policy ./task-policy.json
+```
+
+- If a role is set in config, `--aws-policy` replaces it for this launch.
+- STS accepts one inline policy of up to 2,048 characters after compaction.
+  The launcher reads the file once; relaunch to apply edits.
+- The guest can read and copy these credentials. A copy can still be used until
+  it expires, even after the sandbox stops. Scoped credentials last up to 15
+  minutes at a time and cannot outlive the host session that issued them.
+
 ## Use AWS inside the VM
 
 Run `aws` in the guest using its default profile. The region comes from
@@ -44,5 +84,5 @@ fallback is `eu-west-1`.
   Restart long-running clients if they cache expired credentials.
 - Changes apply on the next launch without VM recreation. Existing guest AWS
   config you created yourself is not overwritten. Move it aside before enabling
-  the role. When you launch with AWS disabled, sandbox-managed credentials are
+  AWS access. When you launch with AWS disabled, sandbox-managed credentials are
   removed.

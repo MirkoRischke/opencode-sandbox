@@ -4,15 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"syscall"
-	"time"
-
-	"github.com/aws/aws-sdk-go-v2/aws"
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/service/sts"
 
 	launcherconfig "opencode-sandbox/internal/config"
 	"opencode-sandbox/internal/logging"
@@ -20,7 +14,7 @@ import (
 	"opencode-sandbox/internal/workspace"
 )
 
-func launch(ctx context.Context, awsRole, awsProfile *string) (err error) {
+func launch(ctx context.Context, awsRole, awsProfile, awsPolicy *string) (err error) {
 	configDir, err := hostConfigDir(os.Getenv("XDG_CONFIG_HOME"), os.Getenv("HOME"))
 	if err != nil {
 		return err
@@ -46,9 +40,16 @@ func launch(ctx context.Context, awsRole, awsProfile *string) (err error) {
 	if err := applyConsoleLevel(ctx, settings.Logging.ConsoleLevel); err != nil {
 		return err
 	}
-	awsSettings, err := resolveAWSSettings(settings.AWS, awsRole, awsProfile)
+	awsSettings, err := resolveAWSSettings(settings.AWS, awsRole, awsProfile, awsPolicy)
 	if err != nil {
 		return err
+	}
+	var policy string
+	if awsPolicy != nil {
+		policy, err = readAWSPolicy(*awsPolicy)
+		if err != nil {
+			return err
+		}
 	}
 	settings.AWS = awsSettings
 	unlock, err := lockWorkspaceLaunch(stateDir, w.ID())
@@ -88,7 +89,7 @@ func launch(ctx context.Context, awsRole, awsProfile *string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, s.Shutdown()) }()
-	awsOptions, err := loadHostAWS(ctx, awsSettings, logger)
+	awsOptions, err := loadHostAWS(ctx, awsSettings, policy, logger)
 	if err != nil {
 		return err
 	}
@@ -118,57 +119,4 @@ func lockWorkspaceLaunch(stateDir, workspaceID string) (func(), error) {
 		return nil, fmt.Errorf("lock workspace launch: %w", err)
 	}
 	return func() { _ = file.Close() }, nil //nolint:errcheck // Closing releases the lock; no buffered data to flush.
-}
-
-// Host credential discovery belongs to the CLI; VM lifecycle code receives a client.
-func loadHostAWS(ctx context.Context, settings launcherconfig.AWSSettings, logger *slog.Logger, options ...func(*awsconfig.LoadOptions) error) (*sandbox.AWSOptions, error) {
-	if settings.Role == "" {
-		return nil, nil
-	}
-
-	// Resolve the host environment only here; sandbox lifecycle code receives
-	// an explicitly configured client and region.
-	loadCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
-	loadOptions := []func(*awsconfig.LoadOptions) error{awsconfig.WithDefaultRegion("eu-west-1")}
-	if settings.Profile != "" {
-		loadOptions = append(loadOptions, awsconfig.WithSharedConfigProfile(settings.Profile))
-	}
-	cfg, err := awsconfig.LoadDefaultConfig(loadCtx, append(loadOptions, options...)...)
-	if err != nil {
-		return nil, fmt.Errorf("load host AWS profile: %w", err)
-	}
-	// Preserve the SDK's provider/cache behavior, recording only metadata.
-	// This distinguishes aws login/SSO from overriding environment keys.
-	provider := cfg.Credentials
-	cfg.Credentials = aws.CredentialsProviderFunc(func(ctx context.Context) (aws.Credentials, error) {
-		credentials, err := provider.Retrieve(ctx)
-		if err == nil {
-			logger.Info("Host AWS credentials retrieved", "source", credentials.Source, "can_expire", credentials.CanExpire, "expires_at", credentials.Expires)
-		}
-		return credentials, err
-	})
-	awsOptions := &sandbox.AWSOptions{RoleARN: settings.Role, Region: cfg.Region, Client: sts.NewFromConfig(cfg)}
-	logger.Info("Host AWS configuration loaded", "profile", settings.Profile, "region", cfg.Region)
-	return awsOptions, nil
-}
-
-// Validate AWS only after CLI overrides, so a profile-only config can use a CLI role.
-func resolveAWSSettings(settings launcherconfig.AWSSettings, role, profile *string) (launcherconfig.AWSSettings, error) {
-	if role != nil {
-		settings.Role = *role
-	}
-	if profile != nil {
-		settings.Profile = *profile
-	}
-	if settings.Role == "" && settings.Profile == "" {
-		return settings, nil
-	}
-	if settings.Role == "" {
-		return settings, fmt.Errorf("aws.profile (--aws-profile) requires aws.role or --aws-role")
-	}
-	if err := (sandbox.AWSOptions{RoleARN: settings.Role}).Validate(); err != nil {
-		return settings, fmt.Errorf("aws.role: %w", err)
-	}
-	return settings, nil
 }

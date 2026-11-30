@@ -78,7 +78,11 @@ command = ["./launcher-startup"]
 	defer cancel()
 	command := exec.CommandContext(ctx, "script", scriptArgs...)
 	command.Dir = worktree
-	command.Env = os.Environ()
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "AWS_") {
+			command.Env = append(command.Env, entry)
+		}
+	}
 	dataDir := t.TempDir()
 	// Preseed reusable credentials so ordinary launcher probes need no LiteLLM.
 	w, err := workspace.Resolve(ctx, worktree)

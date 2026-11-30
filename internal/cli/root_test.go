@@ -130,6 +130,7 @@ func TestLaunchHelpDocumentsAWSFlags(t *testing.T) {
 	require.Contains(t, output, "Usage:")
 	require.Contains(t, output, "--aws-role")
 	require.Contains(t, output, "--aws-profile")
+	require.Contains(t, output, "--aws-policy")
 }
 
 func TestSubcommandHelpDoesNotInheritLaunchFlags(t *testing.T) {
@@ -145,6 +146,7 @@ func TestSubcommandHelpDoesNotInheritLaunchFlags(t *testing.T) {
 			require.Contains(t, output, "Usage:")
 			require.NotContains(t, output, "--aws-role")
 			require.NotContains(t, output, "--aws-profile")
+			require.NotContains(t, output, "--aws-policy")
 		})
 	}
 }
@@ -192,7 +194,7 @@ func TestCompletionSuggestions(t *testing.T) {
 		want   []string
 	}{
 		{prefix: "", want: []string{"list", "remove", "config", "diagnostics", "snapshot", "completion"}},
-		{prefix: "--aws-", want: []string{"--aws-role", "--aws-profile"}},
+		{prefix: "--aws-", want: []string{"--aws-role", "--aws-profile", "--aws-policy"}},
 	} {
 		t.Run(tc.prefix, func(t *testing.T) {
 			output, err := executeCommand("__complete", tc.prefix)

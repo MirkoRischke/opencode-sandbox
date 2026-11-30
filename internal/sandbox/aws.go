@@ -10,18 +10,18 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
+	"github.com/aws/aws-sdk-go-v2/service/sts/types"
 )
 
-// AWSOptions contains resolved host configuration; callers own credential and
-// region discovery. StartAWS never loads profiles or the process environment.
+// AWSOptions supplies the guest region and a host-side issuer. The issuer must
+// return only credentials intended for the named sandbox.
 type AWSOptions struct {
-	RoleARN string
-	Region  string
-	Client  *sts.Client
+	Region           string
+	IssueCredentials func(context.Context, string) (*types.Credentials, error)
 }
 
-func (a AWSOptions) Validate() error {
-	role, err := arn.Parse(a.RoleARN)
+func ValidateAWSRole(roleARN string) error {
+	role, err := arn.Parse(roleARN)
 	if err != nil {
 		return fmt.Errorf("--aws-role must be an IAM role ARN: %w", err)
 	}
@@ -29,6 +29,19 @@ func (a AWSOptions) Validate() error {
 		return fmt.Errorf("--aws-role must be an IAM role ARN")
 	}
 	return nil
+}
+
+func AssumeAWSRole(client *sts.Client, roleARN string) func(context.Context, string) (*types.Credentials, error) {
+	return func(ctx context.Context, sandboxName string) (*types.Credentials, error) {
+		result, err := client.AssumeRole(ctx, &sts.AssumeRoleInput{
+			RoleArn: aws.String(roleARN), RoleSessionName: aws.String(sandboxName),
+			DurationSeconds: aws.Int32(3600),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("assume AWS role failed; check host authentication and role permissions: %w", err)
+		}
+		return result.Credentials, nil
+	}
 }
 
 // StartAWS obtains credentials on the host and refreshes a guest-only credentials
@@ -46,19 +59,14 @@ fi`); err != nil {
 		}
 		return func() {}, nil
 	}
-	if err := settings.Validate(); err != nil {
-		return nil, err
-	}
-	initialCtx, cancelInitial := context.WithTimeout(ctx, 45*time.Second)
-	defer cancelInitial()
-	if settings.Client == nil {
-		return nil, fmt.Errorf("AWS client is not configured")
+	if settings.IssueCredentials == nil {
+		return nil, fmt.Errorf("AWS credential issuer is not configured")
 	}
 	if settings.Region == "" || strings.ContainsAny(settings.Region, "\r\n\x00") {
 		return nil, fmt.Errorf("host AWS region is invalid")
 	}
 
-	expires, err := s.refreshAWS(initialCtx, settings)
+	expires, err := s.refreshAWS(ctx, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -78,25 +86,21 @@ fi`); err != nil {
 
 func (s *Sandbox) refreshAWS(ctx context.Context, settings *AWSOptions) (time.Time, error) {
 	started := time.Now()
-	logger := s.log().With("component", "aws", "role", settings.RoleARN, "region", settings.Region)
-	logger.Info("Assuming AWS role")
+	logger := s.log().With("component", "aws", "region", settings.Region)
+	logger.Info("Requesting sandbox AWS credentials")
 	refreshCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	result, err := settings.Client.AssumeRole(refreshCtx, &sts.AssumeRoleInput{
-		RoleArn: aws.String(settings.RoleARN), RoleSessionName: aws.String(s.Name),
-		DurationSeconds: aws.Int32(3600),
-	})
+	credentials, err := settings.IssueCredentials(refreshCtx, s.Name)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("assume AWS role failed; check host authentication and role permissions: %w", err)
+		return time.Time{}, err
 	}
-	if result.Credentials == nil || result.Credentials.Expiration == nil || !result.Credentials.Expiration.After(time.Now()) {
-		return time.Time{}, fmt.Errorf("AWS returned missing or expired role credentials")
+	if credentials == nil || credentials.Expiration == nil || !credentials.Expiration.After(time.Now()) {
+		return time.Time{}, fmt.Errorf("AWS returned missing or expired credentials")
 	}
-	credentials := result.Credentials
 	values := []string{aws.ToString(credentials.AccessKeyId), aws.ToString(credentials.SecretAccessKey), aws.ToString(credentials.SessionToken)}
 	for _, value := range values {
 		if value == "" || strings.ContainsAny(value, "\r\n\x00") {
-			return time.Time{}, fmt.Errorf("AWS returned invalid role credentials")
+			return time.Time{}, fmt.Errorf("AWS returned invalid credentials")
 		}
 	}
 	payload := fmt.Sprintf("[default]\naws_access_key_id = %s\naws_secret_access_key = %s\naws_session_token = %s\n", values[0], values[1], values[2])
@@ -109,7 +113,14 @@ func (s *Sandbox) refreshAWS(ctx context.Context, settings *AWSOptions) (time.Ti
 
 func (s *Sandbox) runAWSRefresh(ctx context.Context, settings *AWSOptions, expires time.Time) {
 	for {
-		delay := max(time.Until(expires.Add(-5*time.Minute)), time.Second)
+		remaining := time.Until(expires)
+		delay := remaining - 5*time.Minute
+		if delay <= 0 {
+			// Scoped credentials can inherit a short source session. Avoid
+			// calling STS every second while the source session is still valid.
+			delay = remaining / 2
+		}
+		delay = max(delay, time.Second)
 		s.log().Info("AWS credential refresh scheduled", "component", "aws", "refresh_at", time.Now().Add(delay), "expires_at", expires)
 		if !waitAWSRefresh(ctx, delay) {
 			return

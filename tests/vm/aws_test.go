@@ -77,13 +77,54 @@ test ! -e '%s'
 `, tc.want, host.env["AWS_SHARED_CREDENTIALS_FILE"])))
 			request := <-host.requests
 			require.Equal(t, "3600", request.Duration)
-			require.Equal(t, host.options.RoleARN, request.Role)
+			require.Equal(t, host.role, request.Role)
 			name := launcherProbeVMName(t, worktree)
 			require.Equal(t, name, request.Session)
 			require.Contains(t, request.Authorization, "Credential=FAKE_HOST_SOURCE_KEY/")
 			require.Contains(t, request.Authorization, "/"+tc.want+"/sts/")
 			require.NotContains(t, storedSandboxConfigByName(t, name), "FAKE_ROLE_SECRET")
 		})
+	}
+}
+
+func TestAWSScopedCredentialsRefreshWithLaunchPolicy(t *testing.T) {
+	t.Parallel()
+	const policy = `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::example/*"}]}`
+	const editedPolicy = `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}`
+	worktree := newLauncherProbeWorktree(t)
+	path := filepath.Join(worktree, "task-policy.json")
+	require.NoError(t, os.WriteFile(path, []byte(policy+"\n"), 0600))
+	refreshedAfterEdit := make(chan bool, 1)
+	host := fakeSTSHost(t, "us-east-1", "GetScopedCredentials", func(n int) (time.Time, bool) {
+		if n == 1 {
+			return time.Now().Add(5*time.Minute + 5*time.Second), true
+		}
+		updated, err := os.ReadFile(path)
+		refreshedAfterEdit <- err == nil && string(updated) == editedPolicy
+		return validAWSResponse(n)
+	})
+	require.NoError(t, runLauncherProbe(t, worktree, host.env, fmt.Sprintf(`
+test "$(aws configure get aws_access_key_id)" = FAKE_SCOPED_KEY_1
+grep -q '^aws_secret_access_key = FAKE_SCOPED_SECRET_1$' /root/.aws/credentials
+grep -q '^aws_session_token = FAKE_SCOPED_SESSION_1$' /root/.aws/credentials
+printf '%%s' '%s' > task-policy.json
+for (( attempt = 0; attempt < 120; attempt++ )); do
+  if grep -q '^aws_access_key_id = FAKE_SCOPED_KEY_2$' /root/.aws/credentials; then
+    test "$(aws configure get aws_access_key_id)" = FAKE_SCOPED_KEY_2
+    ! grep -q FAKE_HOST_SOURCE /root/.aws/credentials
+    exit $?
+  fi
+  sleep .1
+done
+exit 1
+`, editedPolicy), "--aws-profile", host.profile, "--aws-policy", "task-policy.json"))
+	require.True(t, <-refreshedAfterEdit, "refresh must run after the guest changes the policy file")
+	for range 2 {
+		request := <-host.requests
+		require.JSONEq(t, policy, request.Policy)
+		require.Equal(t, "900", request.Duration)
+		require.Equal(t, "opencode-sandbox:"+launcherProbeVMName(t, worktree), request.Description)
+		require.Contains(t, request.Authorization, "Credential=FAKE_HOST_SOURCE_KEY/")
 	}
 }
 
@@ -160,7 +201,7 @@ func TestAWSRejectsExpiredRoleCredentials(t *testing.T) {
 	})
 	s := startSandboxWithSettings(t, testSettings(t))
 	_, err := s.StartAWS(context.Background(), host.options)
-	require.ErrorContains(t, err, "expired role credentials")
+	require.ErrorContains(t, err, "expired credentials")
 	execInSandbox(t, s, "test", "!", "-e", "/root/.aws/credentials")
 }
 

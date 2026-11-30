@@ -15,6 +15,7 @@ mise run test:gateway # Real PostgreSQL/LiteLLM stack; no VMs or provider creden
 mise run test:prepare # Prepare changed images only when image inputs change
 mise run test        # Prepare changed images, then run the full suite including image tests
 mise run test:live   # Real VM prompt via gateway; requires persisted provider auth
+mise run test:aws-emulator # All AWS VM tests, including the local emulator smoke test
 ```
 
 After editing feature guides, configuration docs, limitations, or `docs/risks.md`,
@@ -72,6 +73,23 @@ volumes, and checks key provisioning and substitution. Cleanup removes the test
 VM and its key and restores the gateway's normal config mount. The gateway
 stays running; authentication, the repository team, and usage history remain.
 Ordinary tests use no real provider credentials.
+
+## AWS emulator smoke test
+
+Run `mise run test:aws-emulator` when changing AWS credential issuance or guest
+delivery. It uses Docker Compose to build and start the emulator, prepares the
+VM images, and runs the fake STS and emulator-backed AWS VM tests. No AWS
+account is needed.
+
+The test task owns the emulator on `127.0.0.1:9297` and tears it down afterward,
+including on failure or Ctrl+C. For manual testing, `mise run aws-emulator:start`
+starts it in the background and waits for readiness; `mise run aws-emulator:stop`
+stops it.
+
+The test checks that the guest receives the access key issued for the scoped
+session and can use it against the emulator. It does not test IAM enforcement.
+The standard `mise run test` suite uses a fake STS server for AWS VM tests,
+including refresh behavior. CI compiles the opt-in emulator test without running it.
 
 ## Adding launcher settings
 

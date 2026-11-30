@@ -108,7 +108,7 @@ func inspectConfig(paths launcherconfig.Paths, directory string) (launcherconfig
 	if err != nil {
 		return settings, nil, err
 	}
-	if _, err := resolveAWSSettings(settings.AWS, nil, nil); err != nil {
+	if _, err := resolveAWSSettings(settings.AWS, nil, nil, nil); err != nil {
 		return settings, nil, err
 	}
 	return settings, sources, nil

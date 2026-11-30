@@ -27,7 +27,7 @@ func TestAWSRefreshPreservesProviderFailureWithoutPrintingCredentials(t *testing
 	s := &Sandbox{Name: "test", logger: logging.Console(&captured, slog.LevelInfo)}
 
 	_, err := s.refreshAWS(t.Context(), &AWSOptions{
-		RoleARN: "arn:aws:iam::123456789012:role/Developer", Region: "eu-west-1", Client: client,
+		Region: "eu-west-1", IssueCredentials: AssumeAWSRole(client, "arn:aws:iam::123456789012:role/Developer"),
 	})
 
 	require.ErrorIs(t, err, failure)
@@ -41,7 +41,7 @@ func TestAWSRefreshPreservesProviderFailureWithoutPrintingCredentials(t *testing
 
 func TestAWSRoleValidationRetainsParseFailure(t *testing.T) {
 	t.Parallel()
-	err := (AWSOptions{RoleARN: "not-an-arn"}).Validate()
+	err := ValidateAWSRole("not-an-arn")
 	require.ErrorContains(t, err, "--aws-role must be an IAM role ARN")
 	require.Error(t, errors.Unwrap(err))
 }

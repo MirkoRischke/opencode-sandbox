@@ -21,10 +21,12 @@ import (
 
 type awsRequest struct {
 	Role, Session, Duration, Authorization string
+	Policy, Description                    string
 }
 
 type awsHost struct {
 	options  *sandbox.AWSOptions
+	role     string
 	profile  string
 	env      map[string]string
 	requests <-chan awsRequest
@@ -34,10 +36,15 @@ type awsHost struct {
 // profiles, SSO caches, or real credentials in these tests.
 func fakeAWSHost(t *testing.T, region string, response func(int) (time.Time, bool)) *awsHost {
 	t.Helper()
+	return fakeSTSHost(t, region, "AssumeRole", response)
+}
+
+func fakeSTSHost(t *testing.T, region, action string, response func(int) (time.Time, bool)) *awsHost {
+	t.Helper()
 	dir := t.TempDir()
 	credentials := filepath.Join(dir, "credentials")
 	config := filepath.Join(dir, "config")
-	require.NoError(t, os.WriteFile(credentials, []byte("[sandbox-test]\naws_access_key_id = FAKE_HOST_SOURCE_KEY\naws_secret_access_key = FAKE_HOST_SOURCE_SECRET\n"), 0600))
+	require.NoError(t, os.WriteFile(credentials, []byte("[sandbox-test]\naws_access_key_id = FAKE_HOST_SOURCE_KEY\naws_secret_access_key = FAKE_HOST_SOURCE_SECRET\naws_session_token = FAKE_HOST_SOURCE_TOKEN\n"), 0600))
 	contents := "[profile sandbox-test]\n"
 	if region != "" {
 		contents += "region = " + region + "\n"
@@ -53,11 +60,14 @@ func fakeAWSHost(t *testing.T, region string, response func(int) (time.Time, boo
 	requests := make(chan awsRequest, 32)
 	var count atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.ParseForm() != nil || r.Form.Get("Action") != "AssumeRole" {
+		if r.ParseForm() != nil || r.Form.Get("Action") != action {
 			http.Error(w, "invalid STS request", http.StatusBadRequest)
 			return
 		}
-		requests <- awsRequest{r.Form.Get("RoleArn"), r.Form.Get("RoleSessionName"), r.Form.Get("DurationSeconds"), r.Header.Get("Authorization")}
+		requests <- awsRequest{
+			Role: r.Form.Get("RoleArn"), Session: r.Form.Get("RoleSessionName"), Duration: r.Form.Get("DurationSeconds"),
+			Authorization: r.Header.Get("Authorization"), Policy: r.Form.Get("Policy"), Description: r.Form.Get("ScopedSessionDescription"),
+		}
 		n := int(count.Add(1))
 		expires, success := response(n)
 		w.Header().Set("Content-Type", "text/xml")
@@ -67,7 +77,11 @@ func fakeAWSHost(t *testing.T, region string, response func(int) (time.Time, boo
 			assert.NoError(t, err)
 			return
 		}
-		_, err := fmt.Fprintf(w, `<AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><AssumeRoleResult><Credentials><AccessKeyId>FAKE_ROLE_KEY_%d</AccessKeyId><SecretAccessKey>FAKE_ROLE_SECRET_%d</SecretAccessKey><SessionToken>FAKE_ROLE_SESSION_%d</SessionToken><Expiration>%s</Expiration></Credentials></AssumeRoleResult></AssumeRoleResponse>`, n, n, n, expires.UTC().Format(time.RFC3339))
+		keyPrefix, policyCount := "FAKE_ROLE", ""
+		if action == "GetScopedCredentials" {
+			keyPrefix, policyCount = "FAKE_SCOPED", "<ScopedPoliciesCount>1</ScopedPoliciesCount>"
+		}
+		_, err := fmt.Fprintf(w, `<%[1]sResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><%[1]sResult><Credentials><AccessKeyId>%[2]s_KEY_%[3]d</AccessKeyId><SecretAccessKey>%[2]s_SECRET_%[3]d</SecretAccessKey><SessionToken>%[2]s_SESSION_%[3]d</SessionToken><Expiration>%[4]s</Expiration></Credentials>%[5]s</%[1]sResult></%[1]sResponse>`, action, keyPrefix, n, expires.UTC().Format(time.RFC3339), policyCount)
 		assert.NoError(t, err)
 	}))
 	t.Cleanup(server.Close)
@@ -82,8 +96,10 @@ func fakeAWSHost(t *testing.T, region string, response func(int) (time.Time, boo
 			return aws.Credentials{AccessKeyID: "FAKE_HOST_SOURCE_KEY", SecretAccessKey: "FAKE_HOST_SOURCE_SECRET"}, nil
 		}),
 	})
+	role := "arn:aws:iam::123456789012:role/SandboxReadOnly"
 	return &awsHost{
-		options: &sandbox.AWSOptions{RoleARN: "arn:aws:iam::123456789012:role/SandboxReadOnly", Region: region, Client: client},
+		options: &sandbox.AWSOptions{Region: region, IssueCredentials: sandbox.AssumeAWSRole(client, role)},
+		role:    role,
 		profile: "sandbox-test",
 		env:     env, requests: requests,
 	}
@@ -95,7 +111,7 @@ func (host *awsHost) run(t *testing.T, worktree string, probe string) error {
 	t.Helper()
 	var args []string
 	if host.options != nil {
-		args = append(args, "--aws-role", host.options.RoleARN)
+		args = append(args, "--aws-role", host.role)
 		if host.profile != "" {
 			args = append(args, "--aws-profile", host.profile)
 		}

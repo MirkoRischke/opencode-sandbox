@@ -22,6 +22,7 @@ func TestResolveAWSSettings(t *testing.T) {
 		settings config.AWSSettings
 		role     *string
 		profile  *string
+		policy   *string
 		want     config.AWSSettings
 		wantErr  string
 	}{
@@ -39,10 +40,13 @@ func TestResolveAWSSettings(t *testing.T) {
 		{name: "invalid config role", settings: config.AWSSettings{Role: "not-an-arn"}, wantErr: "aws.role"},
 		{name: "invalid CLI role", role: stringPointer("not-an-arn"), wantErr: "aws.role"},
 		{name: "CLI repairs config role", settings: config.AWSSettings{Role: "not-an-arn"}, role: stringPointer(role), want: config.AWSSettings{Role: role}},
+		{name: "policy replaces configured role", settings: config.AWSSettings{Role: role, Profile: "configured"}, policy: stringPointer("policy.json"), want: config.AWSSettings{Profile: "configured"}},
+		{name: "policy with explicit profile", policy: stringPointer("policy.json"), profile: stringPointer("developer"), want: config.AWSSettings{Profile: "developer"}},
+		{name: "policy conflicts with explicit role", policy: stringPointer("policy.json"), role: stringPointer(role), wantErr: "--aws-policy and --aws-role cannot be used together"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := resolveAWSSettings(tt.settings, tt.role, tt.profile)
+			got, err := resolveAWSSettings(tt.settings, tt.role, tt.profile, tt.policy)
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				return
@@ -62,7 +66,7 @@ func TestLoadHostAWSPreservesConfigurationFailure(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("[default]\nregion = eu-west-1\n"), 0600))
 	_, err := loadHostAWS(t.Context(), config.AWSSettings{
 		Role: "arn:aws:iam::123456789012:role/Developer", Profile: "broken",
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}, "", slog.New(slog.NewTextHandler(io.Discard, nil)),
 		awsconfig.WithSharedConfigFiles([]string{path}), awsconfig.WithSharedCredentialsFiles([]string{}))
 
 	require.ErrorContains(t, err, "load host AWS profile")
