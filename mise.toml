@@ -9,8 +9,25 @@ microsandbox = "0.7.15"
 [env]
 SANDBOX_DEFAULT_IMAGE = "{{ read_file(path='internal/config/default-image.txt') | trim }}"
 
+# Use the local AWS Emulator and its per-run credentials and certificate.
+AWS_ENDPOINT_URL = "https://127.0.0.1:9297"
+AWS_CONFIG_FILE = "{{ env.HOME }}/.aws/emulator/9297/config"
+AWS_SHARED_CREDENTIALS_FILE = "{{ env.HOME }}/.aws/emulator/9297/emulator_credentials"
+AWS_CA_BUNDLE = "{{ env.HOME }}/.aws/emulator/9297/ca.pem"
+AWS_REGION = "us-east-1"
+AWS_DEFAULT_REGION = "us-east-1"
+AWS_EC2_METADATA_DISABLED = "true"
+AWS_DISABLE_HOST_PREFIX_INJECTION = "true"
+
+AWS_ACCESS_KEY_ID = false
+AWS_SECRET_ACCESS_KEY = false
+AWS_SESSION_TOKEN = false
+AWS_PROFILE = false
+AWS_DEFAULT_PROFILE = false
+AWS_IGNORE_CONFIGURED_ENDPOINT_URLS = false
+
 [task_config]
-includes = ["llm-gateway/tasks.toml"]
+includes = ["llm-gateway/tasks.toml", "aws-emulator/tasks.toml"]
 
 [tasks.lint]
 description = "Lint Go code, Dockerfiles, and Markdown"

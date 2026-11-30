@@ -1,0 +1,19 @@
+["aws-emulator:build"]
+description = "Build the AWS Emulator Docker image"
+dir = "{{config_root}}/aws-emulator"
+run = "docker build -t aws-emulator ."
+
+["aws-emulator:start"]
+description = "Run the AWS Emulator on localhost:9297"
+run = '''
+mkdir -p "$HOME/.aws/emulator" || exit
+port=9297
+set --
+if [ "$(uname -s)" = Linux ]; then
+  set -- --user "$(id -u):$(id -g)"
+fi
+exec docker run --rm "$@" --memory=2g --memory-swap=2g \
+  -p "127.0.0.1:$port:$port" \
+  -e "HOME=$HOME" -v "$HOME/.aws/emulator:$HOME/.aws/emulator" \
+  aws-emulator -p "$port" --telemetry off
+'''
