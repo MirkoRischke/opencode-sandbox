@@ -12,8 +12,12 @@ ports. Run `opencode-sandbox` from the directory you want to work in.
 ## Choose a workspace
 
 - Launch from the exact directory you want the guest to edit. It is mounted
-  at `/workspace`, where guest commands and shells start. Changes are visible
-  immediately on the host, so you can use your usual editor.
+  at `/root/workspace/<repo-name>` (`$HOME/workspace/<repo-name>` in the base
+  image). A repo and its linked worktrees use the same path in their respective
+  VMs. For a non-Git directory, the mount uses the directory's name. Guest
+  commands and shells start there, and changes are visible immediately on the host.
+  If you still have a VM and baseline from the old `/workspace` layout,
+  [rebuild the baseline and recreate the VM](snapshots.md#rebuild-a-baseline).
 - Launch from a Git checkout or worktree root if you want Git metadata
   available. From a subdirectory, the parent repository and its configuration
   are not shared. Use Git's default absolute paths for linked worktrees

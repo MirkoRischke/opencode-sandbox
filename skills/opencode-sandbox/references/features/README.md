@@ -34,7 +34,7 @@
   sharing their values with the guest.
 - [GitHub access](github.md): push branches and comment on PRs as your own
   sandbox bot.
-- [AWS roles](aws.md): provide temporary role credentials that refresh from the host.
+- [AWS credentials](aws.md): give the guest temporary role or task-scoped credentials.
 
 ## Troubleshooting and cleanup
 

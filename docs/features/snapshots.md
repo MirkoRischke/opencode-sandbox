@@ -25,13 +25,13 @@ or pull Docker images, set a script in global config or your approved
 command = "./scripts/sandbox-prepare.sh"
 ```
 
-The script runs from `/workspace`. Setup runs only when building a baseline,
-not when resuming or restoring a VM.
+The script runs from the [mounted workspace](workspaces.md#choose-a-workspace).
+Setup runs only when building a baseline, not when resuming or restoring a VM.
 
 **Only prepare snapshots from projects you trust.** Mise and setup scripts can
 send data over the public internet even if the workspace VM has an allowlist.
-Writes to `/workspace` change files on the host and aren't undone if setup
-fails. Host services still require [explicit permission](networking.md#vm-to-host).
+Writes to the mounted workspace change files on the host and aren't undone if
+setup fails. Host services still require [explicit permission](networking.md#vm-to-host).
 The gateway key and session AWS role aren't available during preparation.
 
 ## Choose what goes into a snapshot
@@ -41,8 +41,8 @@ The gateway key and session AWS role aren't available during preparation.
   in new VMs.
 - **Not saved:** running processes, host mounts, and
   [persistent workspace state](persistent-state.md). For example, `node_modules`
-  under `/workspace` isn't captured. Warm the package manager cache on the guest
-  disk instead.
+  in the mounted workspace isn't captured. Warm the package manager cache on
+  the guest disk instead.
 - **Sensitive files:** anything you write to a guest disk can end up in the
   snapshot. Keep credentials out of setup scripts and guest files.
 

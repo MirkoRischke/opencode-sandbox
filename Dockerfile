@@ -67,5 +67,5 @@ RUN mkdir -p /mise/data/shims
 # AWS CLI bundles its own CA file; use the trust store updated by Microsandbox.
 ENV AWS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 
-WORKDIR /workspace
+WORKDIR /root/workspace
 CMD ["/bin/bash"]

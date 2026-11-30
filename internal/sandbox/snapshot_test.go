@@ -108,7 +108,7 @@ func TestRestoredSecretsKeepValuesHostSideAndRetainDestinationScope(t *testing.T
 	require.NoError(t, err)
 	patch := restoredWorktreePatch(w, []Secret{secret})
 	require.Equal(t, m.ModificationPolicyNextStart, patch.Policy)
-	require.Equal(t, "/workspace", patch.Workdir)
+	require.Equal(t, filepath.Join("/root/workspace", filepath.Base(w.Root())), patch.Workdir)
 	require.Equal(t, w.ID(), patch.Labels["workspace-id"])
 	require.Empty(t, patch.Env, "never put resolved credentials in guest environment")
 	require.Equal(t, "synthetic-secret", patch.Secrets["GH_TOKEN"].Value)

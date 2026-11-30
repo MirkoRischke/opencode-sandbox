@@ -488,6 +488,24 @@ its own `Authorization` header still receives the gateway credential.
   handled by a body-specific rule, without widening substitution or forwarding
   permissions elsewhere.
 
+## MSB-16 — Disk restore requires bindings at the captured mount paths
+
+**Status:** confirmed with Go SDK/runtime v0.7.15.
+
+Disk restore requires a destination binding at every recorded external mount
+path by default. During development, using the checkout name caused sibling
+restores to fail with `restore requires destination bindings for:
+mount /root/workspace/worktree`.
+
+The launcher uses the repository name for the guest mount path so all
+checkouts that share a baseline supply a binding at the same path.
+
+- Evidence: `TestSnapshotsShareLinkedWorktreesButIsolateClones` reproduced the
+  error with distinct paths. It now checks that sibling worktrees use the same
+  guest path and write to their own host directories.
+- Upgrade check: restore a disk snapshot with a replacement bind mount at a
+  different guest path and check whether strict validation still rejects it.
+
 ## Issues needing verification, not confirmed upstream bugs
 
 ### Intermittent snapshot listing failure after snapshot removal and VM resume

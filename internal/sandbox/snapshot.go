@@ -218,7 +218,7 @@ func createPreparationVM(ctx context.Context, w workspace.Workspace, name string
 	if err != nil {
 		return nil, fmt.Errorf("create preparation VM: %w", err)
 	}
-	prep := &Sandbox{Name: name, Worktree: w.Root(), vm: vm, logger: logging.FromContext(ctx).With("vm", name)}
+	prep := &Sandbox{Name: name, Worktree: w.Root(), guestDir: guestWorkspaceDir(w), vm: vm, logger: logging.FromContext(ctx).With("vm", name)}
 	prep.startGitHubRefresh(ctx, github, true)
 	prep.log().Info("Preparation VM created")
 	if settings.Network.Diagnostics {
@@ -541,7 +541,7 @@ func configureRestoredWorktree(ctx context.Context, restored *m.Sandbox, name st
 func restoredWorktreePatch(w workspace.Workspace, secrets []Secret) m.ModifyOptions {
 	patch := workspaceVMLabelPatch(w)
 	patch.Policy = m.ModificationPolicyNextStart
-	patch.Workdir = guestWorkspace
+	patch.Workdir = guestWorkspaceDir(w)
 	patch.Secrets = make(map[string]m.SecretModifySpec, len(secrets))
 	for _, secret := range secrets {
 		patch.Secrets[secret.entry.EnvVar] = secret.modifySpec()

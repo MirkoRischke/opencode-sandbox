@@ -18,8 +18,6 @@ import (
 	m "github.com/superradcompany/microsandbox/sdk/go"
 )
 
-const guestWorkspace = "/workspace"
-
 const (
 	workspaceVMKind   = "workspace-vm"
 	preparationVMKind = "workspace-preparation"
@@ -28,6 +26,7 @@ const (
 type Sandbox struct {
 	Name              string
 	Worktree          string // Canonical host path for a workspace VM.
+	guestDir          string
 	vm                *m.Sandbox
 	diagnostics       *networkDiagnostics
 	logger            *slog.Logger
@@ -65,7 +64,7 @@ func prepareWorkspace(ctx context.Context, w workspace.Workspace, secrets []Secr
 	if err := configureRuntime(); err != nil {
 		return nil, fmt.Errorf("locate Microsandbox runtime: %w", err)
 	}
-	s := &Sandbox{Name: sandboxName(w), Worktree: w.Root(), logger: logging.FromContext(ctx).With("vm", sandboxName(w))}
+	s := &Sandbox{Name: sandboxName(w), Worktree: w.Root(), guestDir: guestWorkspaceDir(w), logger: logging.FromContext(ctx).With("vm", sandboxName(w))}
 	s.log().Info("Preparing VM")
 	started := time.Now().UTC()
 	github, err := loadGitHub(ctx, settings.GitHub, githubRepository(w))
@@ -147,7 +146,7 @@ func sandboxOptions(w workspace.Workspace, settings launcherconfig.Settings, kin
 		m.WithImage(settings.VM.Image), m.WithPullPolicy(m.PullPolicyNever),
 		m.WithCPUs(settings.VM.CPUs), m.WithMemory(settings.VM.MemoryMiB),
 		m.WithRootDisk(m.RootDisk.Managed(settings.VM.RootDiskMiB)),
-		m.WithWorkdir(guestWorkspace), m.WithMounts(mounts), m.WithDetached(),
+		m.WithWorkdir(guestWorkspaceDir(w)), m.WithMounts(mounts), m.WithDetached(),
 		m.WithNetwork(networkPolicy(settings.Network)), m.WithInterceptTLS(),
 		m.WithPortBindings(portBindings(settings.Network.HostToVM)...),
 		m.WithLabels(workspaceLabels(w, kind)),
@@ -237,7 +236,7 @@ func (s *Sandbox) Exec(ctx context.Context, stdin io.Reader, stdout, stderr io.W
 	if len(command) == 0 {
 		return fmt.Errorf("missing guest command")
 	}
-	opts := []m.ExecOption{m.WithExecCwd(guestWorkspace)}
+	opts := []m.ExecOption{m.WithExecCwd(s.guestDir)}
 	if deadline, ok := ctx.Deadline(); ok {
 		opts = append(opts, m.WithExecTimeout(time.Until(deadline)))
 	}
@@ -350,7 +349,7 @@ func (s *Sandbox) Open(ctx context.Context, command []string) error {
 	// Pass literal arguments, then keep the terminal attached to interactive Bash.
 	args := append([]string{"-c", `(exec -- "$@"); exec bash -i`, "sandbox-startup"}, command...)
 	code, err := s.vm.AttachWith(ctx, "bash", args,
-		m.WithAttachCwd(guestWorkspace), m.WithAttachEnv(terminalEnv))
+		m.WithAttachCwd(s.guestDir), m.WithAttachEnv(terminalEnv))
 	s.log().Info("Guest terminal detached", "exit_code", code, "success", err == nil)
 	if err != nil {
 		return err

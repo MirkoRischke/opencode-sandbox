@@ -32,6 +32,7 @@ func TestNonGitWorkspaceSnapshotAndResume(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, resumed.Close()) }()
 	require.Equal(t, s.Name, resumed.Name)
+	require.Equal(t, filepath.Join("/root/workspace", filepath.Base(root))+"\n", execInSandbox(t, resumed, "pwd"))
 	require.Equal(t, "persistent\n", execInSandbox(t, resumed, "cat", "/root/workspace-persistent"))
 	listing, err := sandbox.ListSnapshots(ctx, root)
 	require.NoError(t, err)

@@ -143,7 +143,7 @@ func TestFailedSnapshotPreparationKeepsPreviousBaseline(t *testing.T) {
 func TestSnapshotRestoresGuestFilesDockerImagesAndVerifiedTLS(t *testing.T) {
 	t.Parallel()
 	f := newSnapshotFixture(t, `
-test "$PWD" = /workspace
+test "$PWD" = "$HOME/workspace/repo"
 git rev-parse --show-toplevel >/dev/null
 mkdir -p /root/.cache/snapshot-test
 echo first > /root/.cache/snapshot-test/generation
@@ -228,6 +228,10 @@ func TestSnapshotsShareLinkedWorktreesButIsolateClones(t *testing.T) {
 	f.settings.Snapshot.Command = "exit 42"
 	f.settings.VM.Image = "127.0.0.1:1/must-not-resolve:shared-baseline"
 	linked := prepareSnapshotChild(t, f.ctx, second, f.settings)
+	require.Equal(t, "/root/workspace/repo\n", execInSandbox(t, linked, "pwd"))
+	execInSandbox(t, linked, "touch", "sibling-write")
+	require.FileExists(t, filepath.Join(second, "sibling-write"))
+	require.NoFileExists(t, filepath.Join(f.worktree, "sibling-write"))
 	execInSandbox(t, linked, "test", "-e", "/root/baseline-proof")
 	first := prepareSnapshotChild(t, f.ctx, f.worktree, f.settings)
 	require.NotEqual(t, first.Name, linked.Name)

@@ -48,12 +48,12 @@ func TestGitStatusAndCommitWorkInMountedLinkedWorktree(t *testing.T) {
 	err := os.WriteFile(filepath.Join(s.Worktree, "host.txt"), []byte("written on host\n"), 0644)
 	require.NoError(t, err)
 
-	assert.Equal(t, "/workspace\n", execInSandbox(t, s, "pwd"))
+	assert.Equal(t, "/root/workspace/repo\n", execInSandbox(t, s, "pwd"))
 	execInSandbox(t, s, "test", "!", "-e", s.Worktree)
 	assert.Equal(t, "?? host.txt\n", execInSandbox(t, s, "git", "status", "--porcelain"))
 	execInSandbox(t, s, "git", "add", "host.txt")
 	execInSandbox(t, s, "git", "-c", "user.name=Sandbox Test", "-c", "user.email=sandbox@example.invalid",
-		"-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-m", "Commit from /workspace")
+		"-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-m", "Commit from guest workspace")
 
 	head := execInSandbox(t, s, "git", "rev-parse", "HEAD")
 	assert.Equal(t, head, runGit(t, "-C", s.Worktree, "rev-parse", "HEAD"))

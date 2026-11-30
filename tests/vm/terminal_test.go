@@ -67,7 +67,7 @@ printf 'exit %s\n' "$2" >> /root/.bashrc`, "probe", test.startupExit, test.shell
 			state := execInSandbox(t, s, "cat", "shell-state.txt")
 			lines := strings.Split(strings.TrimSpace(state), "\n")
 			require.Len(t, lines, 3)
-			require.Equal(t, "/workspace", lines[0])
+			require.Equal(t, "/root/workspace/repo", lines[0])
 			require.Contains(t, lines[1], "i", "fallback Bash must be interactive")
 			require.NotEmpty(t, lines[2], "fallback shell must be Bash")
 		})
