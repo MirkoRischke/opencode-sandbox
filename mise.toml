@@ -32,7 +32,7 @@ includes = ["llm-gateway/tasks.toml", "aws-emulator/tasks.toml"]
 [tasks.lint]
 description = "Lint Go code, Dockerfiles, and Markdown"
 depends = ["lint:markdown"]
-run = ["golangci-lint run --build-tags live ./...", "hadolint Dockerfile images/*/Dockerfile"]
+run = ["golangci-lint run --build-tags live,aws_emulator ./...", "hadolint Dockerfile images/*/Dockerfile"]
 
 [tasks."lint:markdown"]
 description = "Lint Markdown and check that bundled skill docs are in sync"
@@ -151,9 +151,13 @@ depends = ["build:opencode", "build:codex", "build:copilot"]
 run = "go test -count=1 -v -timeout 2m ./tests/image"
 
 [tasks.test]
-description = "Prepare changed images and run the test suite"
+description = "Prepare changed images and run the test suite with the local AWS emulator"
 depends = ["test:prepare", "build:codex", "build:copilot"]
-run = "go test -count=1 -v -parallel 4 -timeout 10m ./..."
+run = [
+  "mise run aws-emulator:start",
+  "go test -count=1 -v -parallel 4 -tags aws_emulator -timeout 10m ./...",
+]
+depends_post = ["aws-emulator:stop"]
 
 [tasks."test:live"]
 description = "Send a real VM OpenCode prompt through the authenticated host gateway"

@@ -13,9 +13,9 @@ mise run test:non-vm  # Unit/script + CLI + image + gateway tests; Docker only
 mise run test:image   # Build and smoke-test the base and all agent images; Docker only
 mise run test:gateway # Real PostgreSQL/LiteLLM stack; no VMs or provider credentials
 mise run test:prepare # Prepare changed images only when image inputs change
-mise run test        # Prepare changed images, then run the full suite including image tests
+mise run test        # Full suite, including image and AWS emulator tests
 mise run test:live   # Real VM prompt via gateway; requires persisted provider auth
-mise run test:aws-emulator # All AWS VM tests, including the local emulator smoke test
+mise run test:aws-emulator # Focused AWS credential tests
 ```
 
 After editing feature guides, configuration docs, limitations, or `docs/risks.md`,
@@ -31,7 +31,8 @@ Source-focused tests live beside their implementation. Higher-level tests are
 split into `tests/cli` (no Microsandbox), `tests/image` (Docker),
 `tests/gateway` (real Docker Compose gateway), and `tests/vm`
 (Microsandbox). PR checks run linting, build the launcher, check module consistency,
-compile all tests including the `live` tag, and run `test:non-vm` with race detection.
+compile tests with the `live` and `aws_emulator` tags, and run `test:non-vm`
+with race detection.
 Renovate tracks the stable version pins for all three coding agents and
 automerges dependency updates, including majors, after checks pass;
 the Microsandbox SDK is excluded because it must be upgraded with its runtime.
@@ -74,22 +75,23 @@ VM and its key and restores the gateway's normal config mount. The gateway
 stays running; authentication, the repository team, and usage history remain.
 Ordinary tests use no real provider credentials.
 
-## AWS emulator smoke test
+## AWS credential tests
 
 Run `mise run test:aws-emulator` when changing AWS credential issuance or guest
-delivery. It uses Docker Compose to build and start the emulator, prepares the
-VM images, and runs the fake STS and emulator-backed AWS VM tests. No AWS
-account is needed.
+delivery. Both this task and `mise run test` prepare the VM images and start
+the AWS emulator with Docker Compose. No AWS account is needed.
 
-The test task owns the emulator on `127.0.0.1:9297` and tears it down afterward,
+Each task owns the emulator on `127.0.0.1:9297` and tears it down afterward,
 including on failure or Ctrl+C. For manual testing, `mise run aws-emulator:start`
 starts it in the background and waits for readiness; `mise run aws-emulator:stop`
 stops it.
 
-The test checks that the guest receives the access key issued for the scoped
-session and can use it against the emulator. It does not test IAM enforcement.
-The standard `mise run test` suite uses a fake STS server for AWS VM tests,
-including refresh behavior. CI compiles the opt-in emulator test without running it.
+Emulator-backed tests cover role assumption, scoped credential issuance, the
+short-session retry, and using the issued credentials from the guest. They do
+not verify real AWS IAM enforcement. Refresh and guest file lifecycle tests
+exercise the launcher with a stub credential issuer so expiration and failure
+can be tested without waiting for a real session to expire. CI compiles the
+emulator-backed tests; it runs the non-VM suite without the emulator.
 
 ## Adding launcher settings
 

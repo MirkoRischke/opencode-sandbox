@@ -16,10 +16,10 @@ dir = "{{config_root}}/aws-emulator"
 run = "docker compose down"
 
 ["test:aws-emulator"]
-description = "Start AWS Emulator and run the AWS VM tests"
+description = "Start AWS Emulator and run the AWS credential tests"
 depends = ["test:prepare"]
 run = [
   "mise run aws-emulator:start",
-  "go test -count=1 -v -parallel 4 -tags live -run '^TestAWS' -timeout 5m ./tests/vm",
+  "go test -count=1 -v -parallel 4 -tags aws_emulator -run '^(TestAWS|TestScopeAWSCredentials)' -timeout 5m ./internal/cli ./tests/vm",
 ]
 depends_post = ["aws-emulator:stop"]
