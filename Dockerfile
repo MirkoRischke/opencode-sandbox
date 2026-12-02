@@ -9,6 +9,7 @@ FROM debian:13-slim
 # hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends \
     awscli \
+    bash-completion \
     bind9-dnsutils \
     build-essential \
     ca-certificates \
@@ -63,6 +64,10 @@ ENV MISE_DATA_DIR=/mise/data \
     NODE_USE_SYSTEM_CA=1
 
 RUN mkdir -p /mise/data/shims
+
+# Load completions on demand in interactive Bash, including the VM fallback shell.
+RUN mise completion bash > /usr/share/bash-completion/completions/mise \
+    && printf '\n%s\n' '. /usr/share/bash-completion/bash_completion' >> /etc/bash.bashrc
 
 # AWS CLI bundles its own CA file; use the trust store updated by Microsandbox.
 ENV AWS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
