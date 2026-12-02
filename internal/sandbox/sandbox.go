@@ -1,7 +1,9 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	launcherconfig "opencode-sandbox/internal/config"
@@ -214,20 +217,33 @@ func (s *Sandbox) initializeRuntime(ctx context.Context, secrets []Secret) error
 
 // initializeProject provisions tools only in disposable snapshot preparation VMs.
 func (s *Sandbox) initializeProject(ctx context.Context) error {
-	// mise discovers supported filenames (including .mise.toml and mise/config.toml).
-	// Ignore the image's global config when deciding whether this project uses mise.
 	// Trust first: even config discovery parses trust-sensitive environment settings.
-	err := s.Exec(ctx, nil, os.Stdout, os.Stderr, "bash", "-eu", "-c", `
-mise trust --all
-configs=$(mise config ls --no-header --no-truncate)
-if printf '%s\n' "$configs" | grep -F -- "$PWD/" >/dev/null; then
-  mise install
-fi
-# Restored VMs can bind another linked worktree here without rerunning setup.
-mise settings add trusted_config_paths "$PWD"
-`)
-	if err != nil {
-		return fmt.Errorf("initialize project tools: %w", err)
+	var output bytes.Buffer
+	if err := s.Exec(ctx, nil, &output, os.Stderr, "bash", "-eu", "-c", `
+mise trust --all >&2
+mise config ls --json
+`); err != nil {
+		return fmt.Errorf("discover project tool configuration: %w", err)
+	}
+	// The JSON paths are absolute; the display table abbreviates $HOME as ~.
+	var configs []struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &configs); err != nil {
+		return fmt.Errorf("decode project tool configuration: %w", err)
+	}
+	for _, cfg := range configs {
+		// Ignore the image's global config when deciding whether to install.
+		if strings.HasPrefix(cfg.Path, s.guestDir+"/") {
+			if err := s.Exec(ctx, nil, os.Stdout, os.Stderr, "mise", "install"); err != nil {
+				return fmt.Errorf("initialize project tools: %w", err)
+			}
+			break
+		}
+	}
+	// Restored VMs can bind another linked worktree here without rerunning setup.
+	if err := s.Exec(ctx, nil, os.Stdout, os.Stderr, "mise", "settings", "add", "trusted_config_paths", s.guestDir); err != nil {
+		return fmt.Errorf("trust project tool configuration path: %w", err)
 	}
 	return nil
 }

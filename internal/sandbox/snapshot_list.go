@@ -63,6 +63,11 @@ func collectSnapshots(ctx context.Context, members []*m.SnapshotHandle, current 
 	heads := map[string]string{}
 	for _, member := range members {
 		repo, managed, err := readSnapshotWorkspace(ctx, member)
+		// Discovery and metadata lookups are separate; an entry may be removed
+		// by another invocation after the initial list.
+		if m.IsKind(err, m.ErrSnapshotNotFound) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -72,6 +77,9 @@ func collectSnapshots(ctx context.Context, members []*m.SnapshotHandle, current 
 		headID, known := heads[repo.group]
 		if !known {
 			head, err := m.Snapshot.Get(ctx, repo.group)
+			if m.IsKind(err, m.ErrSnapshotNotFound) {
+				continue
+			}
 			if err != nil {
 				return nil, fmt.Errorf("find baseline for %s: %w", repo.group, err)
 			}

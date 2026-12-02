@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"testing"
 	"time"
@@ -89,6 +91,9 @@ fi
 
 func TestSnapshotListingIncludesBaselineMetadataAndSeparatesWorkspaces(t *testing.T) {
 	t.Parallel()
+	if runWithPrivateSnapshotCatalog(t) {
+		return
+	}
 	f := newSnapshotFixture(t, "true")
 	head, err := m.Snapshot.Get(f.ctx, f.reference)
 	require.NoError(t, err)
@@ -197,6 +202,9 @@ func TestSnapshotReplacementStartsFreshAndKeepsExistingVMs(t *testing.T) {
 
 func TestRemovingSnapshotLeavesExistingVMDisksIntact(t *testing.T) {
 	t.Parallel()
+	if runWithPrivateSnapshotCatalog(t) {
+		return
+	}
 	f := newSnapshotFixture(t, "echo baseline > /root/generation")
 	existing := prepareSnapshotChild(t, f.ctx, f.worktree, f.settings)
 
@@ -216,6 +224,33 @@ func TestRemovingSnapshotLeavesExistingVMDisksIntact(t *testing.T) {
 	listing, err = sandbox.ListSnapshots(f.ctx, f.worktree)
 	require.NoError(t, err)
 	require.Empty(t, listing.Current.Snapshots, "an existing VM must not recreate a removed snapshot")
+}
+
+// Global listing reads all snapshots in MSB_HOME, including those being
+// removed by other tests. Set the catalog root before the child loads the SDK.
+func runWithPrivateSnapshotCatalog(t *testing.T) bool {
+	t.Helper()
+	const child = "SANDBOX_SNAPSHOT_CATALOG_TEST_CHILD"
+	if os.Getenv(child) == "1" {
+		return false
+	}
+	// The catalog rejects storage under writable ancestors such as /tmp/opencode.
+	cache, err := os.UserCacheDir()
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(cache, 0700))
+	home, err := os.MkdirTemp(cache, "opencode-msb-test-")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, os.RemoveAll(home)) })
+
+	binary, err := os.Executable()
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.v", "-test.timeout=4m")
+	cmd.Env = append(cmd.Environ(), child+"=1", "MSB_HOME="+home)
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, "snapshot test with private catalog: %s", output)
+	return true
 }
 
 func TestSnapshotsShareLinkedWorktreesButIsolateClones(t *testing.T) {
@@ -265,7 +300,7 @@ set -eu
 echo "$1" >> /root/mise-calls
 case "$1" in
   trust) ;;
-  config) echo "$PWD/mise.toml" ;;
+  config) printf '[{"path":"%s/mise.toml"}]\n' "$PWD" ;;
   install) touch /root/tools-installed ;;
   settings) ;;
   *) exit 99 ;;
@@ -342,7 +377,7 @@ func TestAutomaticSnapshotStopsOnMiseInstallationFailure(t *testing.T) {
 	require.NoError(t, os.WriteFile(mise, []byte(`#!/bin/bash
 case "$1" in
   trust) ;;
-  config) echo "$PWD/mise.toml" ;;
+  config) printf '[{"path":"%s/mise.toml"}]\n' "$PWD" ;;
   install) exit 24 ;;
 esac
 `), 0700))
@@ -354,7 +389,7 @@ esac
 	})
 	s, err := sandbox.Prepare(ctx, worktree, nil, settings)
 	require.Nil(t, s)
-	require.ErrorContains(t, err, "initialize project tools")
+	require.ErrorContains(t, err, "initialize project tools: guest command exited with code 24")
 	require.NoFileExists(t, filepath.Join(worktree, "custom-command-ran"))
 	listing, err := sandbox.ListSnapshots(ctx, worktree)
 	require.NoError(t, err)
