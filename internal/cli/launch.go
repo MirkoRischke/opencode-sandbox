@@ -28,7 +28,8 @@ func launch(ctx context.Context, awsRole, awsProfile, awsPolicy *string) (err er
 	if err != nil {
 		return err
 	}
-	ctx, finish := startLogging(ctx, stateDir, w.Root(), w.RepositoryID(), "launch", os.Stderr)
+	console := &launchConsole{output: os.Stderr}
+	ctx, finish := startLogging(ctx, stateDir, w.Root(), w.RepositoryID(), "launch", console)
 	defer func() { finish(err) }()
 	logger := logging.FromContext(ctx)
 	paths.Logger = logger
@@ -98,7 +99,9 @@ func launch(ctx context.Context, awsRole, awsProfile, awsPolicy *string) (err er
 		return err
 	}
 	defer stopAWS()
-	return s.Open(ctx, settings.Startup.Command)
+	return console.whileAttached(func() error {
+		return s.Open(ctx, settings.Startup.Command)
+	})
 }
 
 // Only one launcher can own a workspace VM's session and renew its credentials.

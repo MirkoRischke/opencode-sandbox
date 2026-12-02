@@ -6,11 +6,40 @@ import (
 	"log/slog"
 	"os"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	"opencode-sandbox/internal/logging"
 	"opencode-sandbox/internal/workspace"
 )
+
+// launchConsole gates the console destination without affecting the file logger.
+type launchConsole struct {
+	output io.Writer
+	mu     sync.Mutex
+	paused bool
+}
+
+func (c *launchConsole) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.paused {
+		return len(p), nil
+	}
+	return c.output.Write(p)
+}
+
+func (c *launchConsole) whileAttached(attach func() error) error {
+	c.setPaused(true)
+	defer c.setPaused(false)
+	return attach()
+}
+
+func (c *launchConsole) setPaused(paused bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.paused = paused
+}
 
 // startLogging is best-effort: logging errors must not block workspace operations.
 func startLogging(ctx context.Context, stateDir, root, repositoryID, command string, warnings io.Writer) (context.Context, func(error)) {
