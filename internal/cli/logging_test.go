@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"opencode-sandbox/internal/logging"
 
@@ -14,6 +16,21 @@ import (
 )
 
 const testLogRepoID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+func TestConsoleTimestampContinuesAfterLoggingSetup(t *testing.T) {
+	t.Parallel()
+	var stderr bytes.Buffer
+	e := newExecution(&stderr)
+	ctx := context.WithValue(t.Context(), executionKey{}, e)
+	before := slog.NewRecord(e.start.Add(time.Second), slog.LevelInfo, "Before setup", 0)
+	require.NoError(t, e.logger.Handler().Handle(ctx, before))
+
+	ctx, finish := startLogging(ctx, t.TempDir(), "/project", testLogRepoID, "launch", &stderr)
+	defer finish(nil)
+	after := slog.NewRecord(e.start.Add(2300*time.Millisecond), slog.LevelInfo, "After setup", 0)
+	require.NoError(t, logging.FromContext(ctx).Handler().Handle(ctx, after))
+	require.Equal(t, "+1.0s INFO Before setup\n+2.3s INFO After setup\n", stderr.String())
+}
 
 func TestLoggingSetupFailureIsNonfatal(t *testing.T) {
 	t.Parallel()

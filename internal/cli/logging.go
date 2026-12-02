@@ -44,11 +44,13 @@ func (c *launchConsole) setPaused(paused bool) {
 // startLogging is best-effort: logging errors must not block workspace operations.
 func startLogging(ctx context.Context, stateDir, root, repositoryID, command string, warnings io.Writer) (context.Context, func(error)) {
 	var level slog.Leveler = slog.LevelInfo
+	start := time.Now()
 	e, ok := ctx.Value(executionKey{}).(*execution)
 	if ok {
 		level = &e.level
+		start = e.start
 	}
-	logger, closer, err := logging.OpenWithLevel(stateDir, root, repositoryID, warnings, level)
+	logger, closer, err := logging.OpenWithLevel(stateDir, root, repositoryID, warnings, level, start)
 	if err != nil {
 		logger.Warn("Launcher logging unavailable", "error", err)
 	}

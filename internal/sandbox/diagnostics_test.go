@@ -275,7 +275,7 @@ func TestNetworkDiagnosticsDefersWarningsUntilShutdown(t *testing.T) {
 			var captured bytes.Buffer
 			d, err := loadDiagnostics("/project", diagnosticsTestRepoID, time.Now(), DiagnosticsOptions{StateDir: t.TempDir()})
 			require.NoError(t, err)
-			d.logger = logging.Console(&captured, slog.LevelWarn)
+			d.logger = logging.Console(&captured, slog.LevelWarn, time.Now())
 			if scenario.blockSave {
 				// A regular file cannot be used as the overview directory.
 				d.path = filepath.Join(t.TempDir(), "not-a-directory", "network.json")
@@ -312,7 +312,7 @@ func TestNetworkDiagnosticsClearsCollectionFailureAfterRecovery(t *testing.T) {
 	var captured bytes.Buffer
 	d, err := loadDiagnostics("/project", diagnosticsTestRepoID, time.Now(), DiagnosticsOptions{StateDir: t.TempDir()})
 	require.NoError(t, err)
-	d.logger = logging.Console(&captured, slog.LevelWarn)
+	d.logger = logging.Console(&captured, slog.LevelWarn, time.Now())
 	calls := 0
 	d.run(func() error {
 		calls++

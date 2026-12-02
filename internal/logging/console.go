@@ -17,6 +17,7 @@ import (
 type consoleHandler struct {
 	output io.Writer
 	level  slog.Leveler
+	start  time.Time
 	mu     *sync.Mutex
 	attrs  []slog.Attr
 	group  string
@@ -28,6 +29,9 @@ func (h *consoleHandler) Enabled(_ context.Context, level slog.Level) bool {
 
 func (h *consoleHandler) Handle(_ context.Context, record slog.Record) error {
 	var line strings.Builder
+	if !record.Time.IsZero() {
+		fmt.Fprintf(&line, "%+.1fs ", record.Time.Sub(h.start).Seconds())
+	}
 	fmt.Fprintf(&line, "%s %s", record.Level, consoleValue(record.Message, false))
 	appendAttr := func(attr slog.Attr) {
 		switch attr.Key {

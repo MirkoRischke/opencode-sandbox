@@ -99,7 +99,7 @@ func TestConsoleDefaultsToInfo(t *testing.T) {
 	e := newExecution(&stderr)
 	e.logger.Debug("hidden details")
 	e.logger.Info("Preparing VM")
-	require.Equal(t, "INFO Preparing VM\n", stderr.String())
+	require.Regexp(t, `^\+\d+\.\ds INFO Preparing VM\n$`, stderr.String())
 }
 
 func TestConfiguredConsoleLevelAppliesWithoutFlag(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -19,7 +20,7 @@ func TestDestinationLevelsAndFormats(t *testing.T) {
 			var threshold slog.LevelVar
 			threshold.Set(level)
 			state := t.TempDir()
-			logger, closer, err := OpenWithLevel(state, "/project", testRepoID, &console, &threshold)
+			logger, closer, err := OpenWithLevel(state, "/project", testRepoID, &console, &threshold, time.Now())
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, closer.Close()) })
 			logger = logger.With("component", "test").WithGroup("operation")
@@ -55,7 +56,7 @@ func TestConsoleSurvivesFileSetupFailure(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(state, nil, 0600))
 	var console bytes.Buffer
-	logger, closer, err := OpenWithLevel(state, "/project", testRepoID, &console, slog.LevelWarn)
+	logger, closer, err := OpenWithLevel(state, "/project", testRepoID, &console, slog.LevelWarn, time.Now())
 	require.Error(t, err)
 	require.NoError(t, closer.Close())
 	logger.Warn("still visible")
@@ -65,7 +66,7 @@ func TestConsoleSurvivesFileSetupFailure(t *testing.T) {
 func TestConsoleSurvivesFileWriteFailure(t *testing.T) {
 	t.Parallel()
 	var console bytes.Buffer
-	logger, closer, err := OpenWithLevel(t.TempDir(), "/project", testRepoID, &console, slog.LevelWarn)
+	logger, closer, err := OpenWithLevel(t.TempDir(), "/project", testRepoID, &console, slog.LevelWarn, time.Now())
 	require.NoError(t, err)
 	w, ok := closer.(*writer)
 	require.True(t, ok)

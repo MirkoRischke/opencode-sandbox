@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"time"
 
 	"opencode-sandbox/internal/logging"
 
@@ -17,6 +18,7 @@ type executionKey struct{}
 // command cleanup has completed. It is private to a single invocation.
 type execution struct {
 	managed  bool
+	start    time.Time
 	level    slog.LevelVar
 	override bool
 	logger   *slog.Logger
@@ -24,9 +26,9 @@ type execution struct {
 }
 
 func newExecution(output io.Writer) *execution {
-	e := &execution{}
+	e := &execution{start: time.Now()}
 	e.level.Set(slog.LevelInfo)
-	e.logger = logging.Console(output, &e.level)
+	e.logger = logging.Console(output, &e.level, e.start)
 	return e
 }
 

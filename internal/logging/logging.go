@@ -59,27 +59,27 @@ func RepositoryDirectory(stateDir, repositoryID string) string {
 // Open starts a locked segment and prunes inactive logs across workspaces.
 // Each JSON record is written immediately; there is no userspace buffer.
 func Open(stateDir, workspaceRoot, repositoryID string, warnings io.Writer) (*slog.Logger, io.Closer, error) {
-	return OpenWithLevel(stateDir, workspaceRoot, repositoryID, warnings, slog.LevelInfo)
+	return OpenWithLevel(stateDir, workspaceRoot, repositoryID, warnings, slog.LevelInfo, time.Now())
 }
 
 // Console constructs a human-readable logger independent of logfile availability.
-func Console(output io.Writer, level slog.Leveler) *slog.Logger {
+func Console(output io.Writer, level slog.Leveler, start time.Time) *slog.Logger {
 	if output == nil {
 		output = io.Discard
 	}
 	if level == nil {
 		level = slog.LevelInfo
 	}
-	return slog.New(&consoleHandler{output: output, level: level, mu: &sync.Mutex{}})
+	return slog.New(&consoleHandler{output: output, level: level, start: start, mu: &sync.Mutex{}})
 }
 
 // OpenWithLevel routes each record independently to the file and console handlers.
 // On file setup failure it still returns a usable console logger and closer.
-func OpenWithLevel(stateDir, workspaceRoot, repositoryID string, warnings io.Writer, level slog.Leveler) (*slog.Logger, io.Closer, error) {
+func OpenWithLevel(stateDir, workspaceRoot, repositoryID string, warnings io.Writer, level slog.Leveler, start time.Time) (*slog.Logger, io.Closer, error) {
 	if warnings == nil {
 		warnings = io.Discard
 	}
-	console := Console(warnings, level)
+	console := Console(warnings, level, start)
 	w := &writer{directory: Directory(stateDir, workspaceRoot, repositoryID), warnings: warnings, warningLogger: console, now: time.Now, limit: maxBytes}
 	if err := w.rotate(w.now()); err != nil {
 		return console, noopCloser{}, err
@@ -109,7 +109,7 @@ type writer struct {
 func (w *writer) warn(err error) {
 	if !w.warned {
 		if w.warningLogger == nil {
-			w.warningLogger = Console(w.warnings, slog.LevelWarn)
+			w.warningLogger = Console(w.warnings, slog.LevelWarn, w.now())
 		}
 		w.warningLogger.Warn("Launcher logging failed", "error", err)
 		w.warned = true

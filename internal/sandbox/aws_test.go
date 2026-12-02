@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"testing"
+	"time"
 
 	"opencode-sandbox/internal/logging"
 
@@ -24,7 +25,7 @@ func TestAWSRefreshPreservesProviderFailureWithoutPrintingCredentials(t *testing
 		}),
 	})
 	var captured bytes.Buffer
-	s := &Sandbox{Name: "test", logger: logging.Console(&captured, slog.LevelInfo)}
+	s := &Sandbox{Name: "test", logger: logging.Console(&captured, slog.LevelInfo, time.Now())}
 
 	_, err := s.refreshAWS(t.Context(), &AWSOptions{
 		Region: "eu-west-1", IssueCredentials: AssumeAWSRole(client, "arn:aws:iam::123456789012:role/Developer"),
