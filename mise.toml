@@ -1,7 +1,7 @@
 [tools]
 node = "26"
 go = "1.27.5"
-golangci-lint = "2.15.0"
+golangci-lint = "2.16.0"
 hadolint = "2.16.1"
 markdownlint-cli2 = "0.24.2"
 microsandbox = "0.7.15"
