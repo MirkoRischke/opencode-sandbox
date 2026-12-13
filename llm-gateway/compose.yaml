@@ -2,7 +2,7 @@ name: opencode-sandbox-gateway
 
 services:
   litellm:
-    image: ghcr.io/berriai/litellm:1.111.0
+    image: ghcr.io/berriai/litellm:1.113.4
     # Preserve access to owner-only config files and existing OAuth volumes.
     user: "0:0"
     ports:
