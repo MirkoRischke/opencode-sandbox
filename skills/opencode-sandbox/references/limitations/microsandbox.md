@@ -378,6 +378,10 @@ Impact: upgrading an existing installation can block image preparation and all
 catalog operations until storage permissions are secured. Do not bypass the
 check or make catalog storage shared across OS accounts.
 
+Rechecked on 2026-12-02 with v0.7.15: the snapshot VM tests rejected a private
+`MSB_HOME` created under `/tmp/opencode` because the ancestor permits path
+substitution. Both tests passed with a temporary `MSB_HOME` under `$HOME/.cache`.
+
 - Evidence: the failed upgrade task and standalone CLI reproduction above;
   [v0.7.15 catalog security documentation](https://github.com/superradcompany/microsandbox/blob/v0.7.15/docs/security/secrets.mdx).
 - Upgrade check: inspect storage-root and ancestor permissions, then verify
@@ -511,7 +515,8 @@ checkouts that share a baseline supply a binding at the same path.
 ### Intermittent snapshot listing failure after snapshot removal and VM resume
 
 **Status:** observed with Go SDK/runtime v0.7.11 on 2026-11-13 and with
-v0.7.15, most recently on 2026-11-27; upstream cause unconfirmed.
+v0.7.15, most recently on 2026-12-02; handled in the launcher, upstream cause
+unconfirmed.
 
 The pre-change gateway-test baseline (`mise run test`, four parallel VM tests)
 failed `TestRemovingSnapshotLeavesExistingVMDisksIntact` at its final
@@ -544,14 +549,18 @@ error at `tests/vm/snapshot_test.go:356` in
 `TestAutomaticSnapshotStopsOnMiseInstallationFailure`. That test passed
 when rerun in isolation with the same SDK/runtime.
 
-Impact: an intermittent failure in the standard VM suite prevents claiming a
-clean full-suite baseline. This is not proof of an upstream defect rather than
-a tool/runtime interaction.
+On 2026-12-02, the concurrent suite reported the same error in
+`TestRemovingSnapshotLeavesExistingVMDisksIntact` and
+`TestSnapshotListingIncludesBaselineMetadataAndSeparatesWorkspaces`. Both
+passed in a focused rerun. Listing discovers snapshot handles before opening
+their metadata, so concurrent removal can invalidate a handle between calls.
+The launcher now skips entries when metadata or the group head reports
+`ErrSnapshotNotFound` and still returns other errors. The full `go test ./...`
+suite passed after this change on v0.7.15.
 
 - Project reference: `tests/vm/snapshot_test.go`.
-- Upgrade check: rerun the affected tests in isolation and in the concurrent
-  full VM suite. Snapshot listing must not look up removed metadata after
-  snapshot removal and VM resume, or during automatic preparation.
+- Upgrade check: rerun the concurrent VM suite and check whether the SDK offers
+  a listing that includes labels and head metadata without separate lookups.
 
 ### Restored root-disk metadata reports `SizeMiB = 0`
 
