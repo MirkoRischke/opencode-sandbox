@@ -116,7 +116,7 @@ func TestPortMappingsAllowOnlyLoopbackIngressWithoutChangingEgress(t *testing.T)
 		require.Equal(t, baseline.Rules, policy.Rules[1:])
 		require.Equal(t, m.PolicyRule{
 			Action: m.PolicyActionAllow, Direction: m.PolicyDirectionIngress,
-			Destination: "loopback", Protocol: m.PolicyProtocolTCP, Port: "8080",
+			Destination: "127.0.0.1/32", Protocol: m.PolicyProtocolTCP, Port: "8080",
 		}, policy.Rules[0])
 	}
 }

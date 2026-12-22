@@ -3,6 +3,11 @@ package sandbox_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -95,13 +100,15 @@ func TestSnapshotListingIncludesBaselineMetadataAndSeparatesWorkspaces(t *testin
 		return
 	}
 	f := newSnapshotFixture(t, "true")
-	head, err := m.Snapshot.Get(f.ctx, f.reference)
+	head, err := m.GetSnapshot(f.ctx, f.reference)
 	require.NoError(t, err)
-	artifact, err := head.Open(f.ctx)
+	labels, err := head.Labels(f.ctx)
 	require.NoError(t, err)
 	repo := filepath.Join(filepath.Dir(f.worktree), "repo")
-	require.Equal(t, "repo", artifact.Labels()["workspace-name"])
-	require.Equal(t, m.SnapshotScopeDisk, artifact.Scope())
+	require.Equal(t, "repo", labels["workspace-name"])
+	scope, err := head.Scope(f.ctx)
+	require.NoError(t, err)
+	require.Equal(t, m.SnapshotScopeDisk, scope)
 
 	listing, err := sandbox.ListSnapshots(f.ctx, f.worktree)
 	require.NoError(t, err)
@@ -110,8 +117,11 @@ func TestSnapshotListingIncludesBaselineMetadataAndSeparatesWorkspaces(t *testin
 	require.Len(t, listing.Current.Snapshots, 1)
 	require.Equal(t, f.reference, listing.Current.Snapshots[0].Reference)
 	require.True(t, listing.Current.Snapshots[0].Baseline)
-	require.Equal(t, head.SizeBytes(), listing.Current.Snapshots[0].SizeBytes)
-	require.Equal(t, head.CreatedAt(), listing.Current.Snapshots[0].CreatedAt)
+	info, err := head.Info(f.ctx)
+	require.NoError(t, err)
+	require.NotNil(t, info.CreatedAt)
+	require.Equal(t, info.SizeBytes, listing.Current.Snapshots[0].SizeBytes)
+	require.Equal(t, *info.CreatedAt, listing.Current.Snapshots[0].CreatedAt)
 
 	second := filepath.Join(filepath.Dir(f.worktree), "second")
 	runGit(t, "-C", filepath.Join(filepath.Dir(f.worktree), "repo"), "worktree", "add", "-b", "second", second)
@@ -133,14 +143,14 @@ func TestSnapshotListingIncludesBaselineMetadataAndSeparatesWorkspaces(t *testin
 func TestFailedSnapshotPreparationKeepsPreviousBaseline(t *testing.T) {
 	t.Parallel()
 	f := newSnapshotFixture(t, "true")
-	head, err := m.Snapshot.Get(f.ctx, f.reference)
+	head, err := m.GetSnapshot(f.ctx, f.reference)
 	require.NoError(t, err)
 	f.settings.Snapshot.Command = "exit 23"
 
 	_, err = sandbox.CreateSnapshot(f.ctx, f.worktree, nil, f.settings)
 
 	require.ErrorContains(t, err, "snapshot preparation")
-	unchanged, err := m.Snapshot.Get(f.ctx, *head.Group())
+	unchanged, err := m.GetSnapshot(f.ctx, *head.Group())
 	require.NoError(t, err)
 	require.Equal(t, head.ID(), unchanged.ID())
 }
@@ -190,7 +200,7 @@ func TestSnapshotReplacementStartsFreshAndKeepsExistingVMs(t *testing.T) {
 
 	require.NoError(t, err)
 	require.NotEqual(t, f.reference, replacement)
-	_, err = m.Snapshot.Get(f.ctx, f.reference)
+	_, err = m.GetSnapshot(f.ctx, f.reference)
 	require.True(t, m.IsKind(err, m.ErrSnapshotNotFound), "previous snapshot must be removed: %v", err)
 	require.Equal(t, "first\n", execInSandbox(t, existing, "cat", "/root/generation"))
 	require.NoError(t, sandbox.Remove(f.ctx, f.worktree))
@@ -450,7 +460,19 @@ func TestSnapshotRestoreUsesCurrentHostSecrets(t *testing.T) {
 	_, err = sandbox.CreateSnapshot(ctx, worktree, secrets, settings)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, []byte("synthetic-current-credential"), 0600))
-	settings.Secrets["github"] = config.SecretSettings{Source: config.SecretSourceSettings{File: path}, Guest: config.SecretGuestSettings{Env: "GH_TOKEN"}, AllowedHosts: []string{"api.github.com"}, Headers: []string{"authorization"}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.WriteString(w, r.Header.Get("Authorization")); err != nil {
+			t.Errorf("write authorization response: %v", err)
+		}
+	}))
+	t.Cleanup(server.Close)
+	address, ok := server.Listener.Addr().(*net.TCPAddr)
+	require.True(t, ok)
+	settings.Network.VMToHost.Ports = []uint16{uint16(address.Port)}
+	settings.Secrets["github"] = config.SecretSettings{
+		Source: config.SecretSourceSettings{File: path}, Guest: config.SecretGuestSettings{Env: "GH_TOKEN"},
+		AllowedHosts: []string{"api.github.com", "host.microsandbox.internal"}, Headers: []string{"authorization"}, AllowHTTP: true,
+	}
 	secrets, err = sandbox.LoadSecrets(settings)
 	require.NoError(t, err)
 	s := prepareSnapshotChild(t, ctx, worktree, settings, secrets...)
@@ -458,8 +480,11 @@ func TestSnapshotRestoreUsesCurrentHostSecrets(t *testing.T) {
 	execInSandbox(t, s, "bash", "-eu", "-c", `test "$GH_TOKEN" = '$MSB_GH_TOKEN'`)
 	stored := storedSandboxConfig(t, s)
 	require.NotContains(t, stored, "synthetic-preparation-credential")
-	require.Contains(t, stored, "synthetic-current-credential")
+	require.NotContains(t, stored, "synthetic-current-credential")
 	require.Contains(t, stored, "api.github.com")
+	require.Equal(t, "Bearer synthetic-current-credential", execInSandbox(t, s,
+		"curl", "--noproxy", "*", "--fail", "--silent", "--show-error", "--max-time", "10",
+		"-H", "Authorization: Bearer $MSB_GH_TOKEN", fmt.Sprintf("http://host.microsandbox.internal:%d", address.Port)))
 	require.NoError(t, sandbox.Remove(ctx, worktree))
 	withoutSecrets := prepareSnapshotChild(t, ctx, worktree, settings)
 	execInSandbox(t, withoutSecrets, "test", "-f", "/root/snapshot-preparation-proof")

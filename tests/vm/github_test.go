@@ -21,7 +21,8 @@ func TestGitHubCredentialStaysOnHostWhileGuestReceivesAPlaceholder(t *testing.T)
 
 	require.Equal(t, "$MSB_GH_TOKEN\n", execInSandbox(t, s, "printenv", "GH_TOKEN"))
 	stored := storedSandboxConfig(t, s)
-	require.Contains(t, stored, token)
+	require.NotContains(t, stored, token)
+	storedGitHubCredentialReference(t, s)
 	require.NotContains(t, execInSandbox(t, s, "env"), token)
 	execInSandbox(t, s, "test", "!", "-e", path)
 	require.Equal(t, "$MSB_GH_TOKEN\n", execInSandbox(t, s, "gh", "auth", "token"))
@@ -63,6 +64,7 @@ func TestExistingSandboxKeepsItsOriginalGitHubCredential(t *testing.T) {
 	t.Parallel()
 	worktree := newWorktree(t)
 	s := prepareWithGitHub(t, worktree, []byte("github_pat_FAKE_INITIAL"))
+	original := storedGitHubCredentialReference(t, s)
 	bootID := execInSandbox(t, s, "cat", "/proc/sys/kernel/random/boot_id")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -72,9 +74,7 @@ func TestExistingSandboxKeepsItsOriginalGitHubCredential(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, resumed.Close()) }()
 	require.Equal(t, bootID, execInSandbox(t, resumed, "cat", "/proc/sys/kernel/random/boot_id"))
-	stored := storedSandboxConfig(t, resumed)
-	require.Contains(t, stored, "github_pat_FAKE_INITIAL")
-	require.NotContains(t, stored, "github_pat_FAKE_ROTATED")
+	require.Equal(t, original, storedGitHubCredentialReference(t, resumed))
 }
 
 func TestGitHubCredentialCanBeReusedWithoutChanges(t *testing.T) {
@@ -111,6 +111,7 @@ func TestGitHubCredentialSubstitutionWorksOutsideGuestAndExcludesOtherHeaders(t 
 func TestStoppedSandboxKeepsItsOriginalGitHubCredential(t *testing.T) {
 	t.Parallel()
 	s := prepareWithGitHub(t, newWorktree(t), []byte("github_pat_FAKE_INITIAL"))
+	original := storedGitHubCredentialReference(t, s)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	require.NoError(t, s.Stop(ctx))
@@ -120,8 +121,7 @@ func TestStoppedSandboxKeepsItsOriginalGitHubCredential(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, resumed.Close()) }()
 	require.Equal(t, "$MSB_GH_TOKEN\n", execInSandbox(t, resumed, "printenv", "GH_TOKEN"))
-	require.Contains(t, storedSandboxConfig(t, resumed), "github_pat_FAKE_INITIAL")
-	require.NotContains(t, storedSandboxConfig(t, resumed), "github_pat_FAKE_ROTATED")
+	require.Equal(t, original, storedGitHubCredentialReference(t, resumed))
 }
 
 func TestRemovingGitHubTokenFileDoesNotChangeAnExistingSandbox(t *testing.T) {
@@ -129,6 +129,7 @@ func TestRemovingGitHubTokenFileDoesNotChangeAnExistingSandbox(t *testing.T) {
 	path := githubTokenPath(t)
 	require.NoError(t, os.WriteFile(path, []byte("github_pat_FAKE_INITIAL"), 0600))
 	s := prepareWithGitHub(t, newWorktree(t), []byte("github_pat_FAKE_INITIAL"))
+	original := storedGitHubCredentialReference(t, s)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	require.NoError(t, s.Stop(ctx))
@@ -140,7 +141,7 @@ func TestRemovingGitHubTokenFileDoesNotChangeAnExistingSandbox(t *testing.T) {
 
 	require.NoError(t, err)
 	defer func() { require.NoError(t, resumed.Close()) }()
-	require.Contains(t, storedSandboxConfig(t, resumed), "github_pat_FAKE_INITIAL")
+	require.Equal(t, original, storedGitHubCredentialReference(t, resumed))
 	require.Equal(t, "$MSB_GH_TOKEN\n", execInSandbox(t, resumed, "gh", "auth", "token"))
 }
 

@@ -58,10 +58,10 @@ func (l *portCheckListener) Close() error {
 
 func TestStoredPortBindings(t *testing.T) {
 	t.Parallel()
-	bindings, err := storedPortBindings(`{"network":{"ports":[{"host_port":3000,"guest_port":8080,"protocol":"tcp","host_bind":"127.0.0.1"}]}}`)
+	bindings, err := storedPortBindings(`{"spec":{"network":{"ports":[{"host_port":3000,"guest_port":8080,"protocol":"tcp","host_bind":"127.0.0.1"}]}}}`)
 	require.NoError(t, err)
 	require.Equal(t, []m.PortBinding{{Bind: "127.0.0.1", HostPort: 3000, Protocol: m.PortProtocolTCP}}, bindings)
-	bindings, err = storedPortBindings(`{"network":{}}`)
+	bindings, err = storedPortBindings(`{"spec":{"network":{}}}`)
 	require.NoError(t, err)
 	require.Empty(t, bindings)
 	_, err = storedPortBindings(`{`)

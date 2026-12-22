@@ -175,9 +175,22 @@ func ValidateSecretValue(value string) error {
 	return nil
 }
 
-func connectWithSecrets(ctx context.Context, handle *m.SandboxHandle, secrets []Secret, githubApp bool) (workspaceConnection, error) {
-	if handle.Status() == m.SandboxStatusStopped {
-		bindings, err := storedPortBindings(handle.ConfigJSON())
+func connectWithSecrets(ctx context.Context, handle *m.Sandbox, secrets []Secret, githubApp bool) (_ workspaceConnection, err error) {
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, handle.Close())
+		}
+	}()
+	status, err := handle.Status(ctx)
+	if err != nil {
+		return workspaceConnection{}, fmt.Errorf("read VM status: %w", err)
+	}
+	if status == m.SandboxStatusStopped {
+		data, err := handle.ConfigJSON(ctx)
+		if err != nil {
+			return workspaceConnection{}, fmt.Errorf("read stored VM configuration: %w", err)
+		}
+		bindings, err := storedPortBindings(data)
 		if err != nil {
 			return workspaceConnection{}, err
 		}
@@ -185,24 +198,26 @@ func connectWithSecrets(ctx context.Context, handle *m.SandboxHandle, secrets []
 			return workspaceConnection{}, err
 		}
 	}
-	stored, err := handle.Config()
+	stored, err := handle.Config(ctx)
 	if err != nil {
 		return workspaceConnection{}, fmt.Errorf("read stored VM configuration: %w", err)
 	}
-	_, wasGitHubApp := stored.Labels[githubAppLabel]
+	_, wasGitHubApp := stored.Spec.Labels[githubAppLabel]
 	if githubApp || wasGitHubApp {
 		if err := reconcileGitHubSecrets(ctx, handle, secrets, githubApp); err != nil {
 			return workspaceConnection{}, err
 		}
 	}
-	vm, err := handle.ConnectOrStart(ctx, m.WithConnectOrStartDetached())
-	if err != nil {
+	if err := handle.EnsureRunning(ctx); err != nil {
 		return workspaceConnection{}, fmt.Errorf("connect sandbox: %w", err)
 	}
-	return workspaceConnection{vm: vm, refreshGitHubInstructions: wasGitHubApp}, nil
+	if err := handle.Detach(ctx); err != nil {
+		return workspaceConnection{}, fmt.Errorf("detach sandbox: %w", err)
+	}
+	return workspaceConnection{vm: handle, refreshGitHubInstructions: wasGitHubApp}, nil
 }
 
-func reconcileGitHubSecrets(ctx context.Context, handle *m.SandboxHandle, secrets []Secret, appEnabled bool) error {
+func reconcileGitHubSecrets(ctx context.Context, handle *m.Sandbox, secrets []Secret, appEnabled bool) error {
 	patch := m.ModifyOptions{
 		Policy:  m.ModificationPolicyRestart,
 		Secrets: make(map[string]m.SecretModifySpec),

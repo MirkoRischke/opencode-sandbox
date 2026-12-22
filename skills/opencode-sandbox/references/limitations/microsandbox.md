@@ -106,18 +106,24 @@ assertions) passed; the updated launcher was installed with `mise run install`.
 
 ## MSB-02 — Restore cannot configure the full destination before boot
 
-**Status:** confirmed Go restore API gap. Last checked: Go SDK and runtime v0.7.15.
+**Status:** confirmed Go restore API gap. Source checked through v0.8.7.
+
+Source rechecked at v0.8.7:
+[`RestoreConfig`](https://pkg.go.dev/github.com/superradcompany/microsandbox/sdk/go@v0.8.7#RestoreConfig)
+now exposes labels, working directory, environment, and upstream proxy settings.
+It still has no secret or TLS inspection fields, so the launcher's
+stop/configure/start cycle remains necessary.
 
 [`RestoreConfig`](https://github.com/superradcompany/microsandbox/blob/v0.7.15/sdk/go/restore.go#L15-L57)
 still lacks these destination settings. In an isolated v0.7.15 runtime, a disk
 restore started without the source VM or snapshot artifact labels. A live label
 update was immediately visible to `msb inspect` while the restored VM stayed running.
 
-`RestoreConfig` accepts resource, mount, port, and host-policy overrides, but not
-create-time secrets, labels, working directory, arbitrary environment, TLS settings,
-or upstream proxy settings. Supplying creation options when connecting to the
-already restored VM does not update it. The current launcher consequently performs
-an additional stop/configure/start cycle before executing project commands.
+In v0.7.15, `RestoreConfig` accepts resource, mount, port, and host-policy
+overrides, but not create-time secrets, labels, working directory, arbitrary
+environment, TLS settings, or upstream proxy settings. Supplying creation options
+when connecting to the already restored VM does not update it. The launcher
+performs an additional stop/configure/start cycle before executing project commands.
 Adding the first secret also requires a restart.
 
 - Evidence: [restore API](https://github.com/superradcompany/microsandbox/blob/v0.7.8/sdk/go/restore.go#L12-L54),
@@ -261,7 +267,18 @@ separate concerns.
 
 ## MSB-09 — Snapshot publication and removal have group constraints
 
-**Status:** observed native semantics, not necessarily bugs. Last checked: v0.7.8.
+**Status:** observed native semantics, rechecked with Go SDK/runtime v0.8.7.
+
+Rechecked with Go SDK/runtime v0.8.7: rebuilding the workspace baseline failed
+because the existing native group was bound to the first preparation VM's
+identity, even after that VM was removed. The launcher now captures each fresh
+preparation into a separate group, selects the newest managed capture for the
+repository, and only prunes earlier generations after capture succeeds. The
+v0.8.7 `SnapshotGroup.Remove` API removes each retired group.
+
+- Evidence: `TestNewProjectToolsRequireSnapshotRebuildAndVMRecreation` reported
+  `snapshot group is bound to another sandbox instance`;
+  [v0.8.7 source binding](https://github.com/superradcompany/microsandbox/blob/v0.8.7/sdk/rust/lib/context/local/snapshot/source.rs).
 
 Source rechecked 2026-10-28 at v0.7.11:
 [`group.rs`](https://github.com/superradcompany/microsandbox/blob/v0.7.11/sdk/rust/lib/backend/local/snapshot/group.rs)
@@ -431,6 +448,11 @@ omits it. The CLI-only reproduction fails before any launcher credential/TLS
 enrichment or post-restore restart, so that cycle is not required to trigger it.
 Full snapshots were not tested.
 
+Rechecked with runtime v0.8.7 on this Linux host. The fresh CLI-created VM had
+`/dev/kvm`; restoring the disk snapshot via `msb snapshot restore nesting-probe`
+booted successfully, but the same `/dev/kvm` check failed. The restored VM
+still cannot run this repository's VM tests.
+
 Impact: an experimental launcher integration using `WithNestedVirt(true)`
 enabled nesting in fresh preparation VMs, but the automatic disk-baseline path
 produced a workspace VM unable to run `tests/vm` inside it.
@@ -510,7 +532,84 @@ checkouts that share a baseline supply a binding at the same path.
 - Upgrade check: restore a disk snapshot with a replacement bind mount at a
   different guest path and check whether strict validation still rejects it.
 
+## MSB-17 — v0.7 Go SDK cannot launch a VM with the v0.8 runtime
+
+**Status:** confirmed with Go SDK v0.7.15 and runtime v0.8.7.
+
+With an isolated `MSB_HOME`, the launcher built against v0.7.15 could list VMs
+and import a Docker image, but `snapshot create` failed when booting the
+preparation VM: `no tested sandbox launch contract for runtime 0.8.7`.
+Updating `msb` alone can therefore leave inventory commands working while
+preventing new VM launches.
+
+- Evidence: local CLI probe and the
+  [upstream v0.8 migration guide](https://github.com/superradcompany/microsandbox/blob/v0.8.7/docs/migrations/v0.8.mdx).
+- Upgrade check: pair the SDK and runtime, then verify VM creation, guest
+  execution, snapshot restore, and stop/resume. Listing VMs alone is insufficient.
+
+## MSB-18 — Image cache lookup and VM creation use different reference spellings
+
+**Status:** reproduced with Go SDK/runtime v0.8.7 against an image imported by
+Go SDK v0.7.15. Image lookup found the short `opencode-sandbox-cache:sha256-…`
+alias, but VM creation reported `image not cached` for its fully qualified
+`docker.io/library/…` form. The v0.8.7
+[image lookup](https://github.com/superradcompany/microsandbox/blob/v0.8.7/sdk/rust/lib/image/mod.rs)
+matches the stored reference literally.
+
+The launcher now uses the fully qualified reference for cache lookup, import,
+and VM creation. This lets a new launch import its image when only the short
+alias exists, while keeping VM creation offline.
+
+- Upgrade check: import from a Docker archive into an empty catalog, launch
+  with `PullPolicyNever`, and verify a second launch reuses the cached image.
+
+## MSB-19 — An ingress `loopback` rule can miss a host loopback peer
+
+**Status:** reproduced with Go SDK/runtime v0.8.7. HTTP and WebSocket connections
+to a published `127.0.0.1` port reset with the previous `loopback` ingress rule.
+The [address classifier](https://github.com/superradcompany/microsandbox/blob/v0.8.7/crates/network/lib/engine/policy/destination.rs)
+checks the configured host-address set before the loopback group.
+
+The launcher now matches the publisher's IPv4 loopback address explicitly via
+`127.0.0.1/32`, still restricted to TCP and the configured guest port. The
+snapshot-restore HTTP and WebSocket tests reached the guest with that rule.
+
+- Upgrade check: verify HTTP and WebSocket through a loopback-only publisher
+  after snapshot restore and stop/resume; keep default ingress denied.
+
+## MSB-20 — Stopped-only VM removal in Go is selected by name
+
+**Status:** confirmed Go SDK v0.8.7 API gap. `Sandbox.Destroy` binds to the
+original VM identity but can stop a running VM. `Sandboxes.Remove` refuses a
+running VM but selects by name. The old `SandboxHandle.Remove` combined both
+properties.
+
+Orphan cleanup takes the launcher's repository lock and rechecks the original
+VM before using stopped-only removal. Separate tools operating directly on the
+same Microsandbox catalog do not share that lock.
+
+- Evidence: [Go SDK API](https://pkg.go.dev/github.com/superradcompany/microsandbox/sdk/go@v0.8.7).
+- Upgrade check: look for an identity-bound operation that refuses to stop a
+  running VM or remove a replacement with the same name.
+
 ## Issues needing verification, not confirmed upstream bugs
+
+### Parallel VM tests can time out during restored VM configuration
+
+Observed in four-way `mise run verify` runs on Linux with Go SDK/runtime
+v0.8.7, using both the default OS-keyring store and `MSB_SECRET_STORE=file`.
+Several restored VMs timed out in `Sandbox.Modify` while applying credentials
+or adding or removing the TLS bootstrap secret. The suites reached the overall
+test deadline with native modify calls outstanding. Focused VM tests at lower
+parallelism passed.
+
+The file store does not rule out OS-keyring involvement: v0.8.7
+[checks both stores when removing retired managed secrets](https://github.com/superradcompany/microsandbox/blob/v0.8.7/sdk/rust/lib/secret_store/managed.rs).
+The cause of the stall is unconfirmed.
+
+- Upgrade check: repeat the standard four-way suite against a private catalog,
+  comparing default and file-backed secret storage with and without a reachable
+  session bus.
 
 ### Intermittent snapshot listing failure after snapshot removal and VM resume
 

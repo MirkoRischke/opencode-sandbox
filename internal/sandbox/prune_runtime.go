@@ -29,21 +29,31 @@ type pruneResources struct {
 
 func discoverPruneResources(ctx context.Context) (pruneResources, error) {
 	var inventory pruneResources
-	vms, err := List(ctx)
+	vms, err := listManagedVMs(ctx)
 	if err != nil {
 		return inventory, err
 	}
+	defer closeVMs(ctx, vms)
 	for _, vm := range vms {
-		config, err := vm.Config()
+		config, err := vm.Config(ctx)
 		if err != nil {
 			return inventory, fmt.Errorf("read VM ownership for %s: %w", vm.Name(), err)
 		}
+		name, id, sandboxes := vm.Name(), vm.ID(), m.SandboxCtx(vm.Context())
 		inventory.vms = append(inventory.vms, pruneVM{
-			name:         vm.Name(),
-			workspaceID:  config.Labels["workspace-id"],
-			repositoryID: config.Labels["repository-id"],
+			name:         name,
+			workspaceID:  config.Spec.Labels["workspace-id"],
+			repositoryID: config.Spec.Labels["repository-id"],
 			remove: func(ctx context.Context) error {
-				return vm.Destroy(ctx, m.WithDestroyForce(), m.WithDestroyTimeout(30*time.Second))
+				current, err := sandboxes.Get(ctx, name)
+				if err != nil {
+					return err
+				}
+				defer closeVMs(ctx, []*m.Sandbox{current})
+				if current.ID() != id {
+					return fmt.Errorf("VM %s was replaced since prune was planned", name)
+				}
+				return current.Destroy(ctx, m.WithDestroyForce(), m.WithDestroyTimeout(30*time.Second))
 			},
 		})
 	}
@@ -52,18 +62,18 @@ func discoverPruneResources(ctx context.Context) (pruneResources, error) {
 }
 
 func discoverPruneSnapshots(ctx context.Context) ([]pruneSnapshot, error) {
-	members, err := m.Snapshot.List(ctx)
+	members, err := m.ListSnapshots(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list workspace snapshots: %w", err)
 	}
 	groups := map[string]workspaceSnapshot{}
 	for _, member := range members {
-		identity, managed, err := readSnapshotWorkspace(ctx, member)
+		identity, info, err := readSnapshotWorkspace(ctx, member)
 		if err != nil {
 			return nil, err
 		}
-		if managed {
-			groups[identity.group] = identity
+		if info != nil {
+			groups[identity.id] = identity
 		}
 	}
 	var snapshots []pruneSnapshot

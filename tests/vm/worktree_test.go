@@ -145,7 +145,9 @@ func TestShutdownStopsSandboxAndPreservesGuestState(t *testing.T) {
 	defer cancel()
 	handle, err := m.GetSandbox(ctx, s.Name)
 	require.NoError(t, err)
-	require.Equal(t, m.SandboxStatusStopped, handle.Status())
+	status, err := handle.Status(ctx)
+	require.NoError(t, err)
+	require.Equal(t, m.SandboxStatusStopped, status)
 
 	resumed, err := sandbox.Prepare(ctx, s.Worktree, nil, testSettings(t))
 	require.NoError(t, err)

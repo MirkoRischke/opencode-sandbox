@@ -62,7 +62,9 @@ func (r imageResolver) resolve(ctx context.Context, reference string) (resolved 
 	if len(hash) != 64 || strings.Trim(hash, "0123456789abcdef") != "" || id == hash {
 		return "", fmt.Errorf("inspect Docker image %s: invalid image ID %q", reference, id)
 	}
-	resolved = "opencode-sandbox-cache:sha256-" + hash
+	// Image.Get matches the stored reference literally; VM creation normalizes
+	// it as an OCI reference. Use the same spelling for lookup, import and boot.
+	resolved = "docker.io/library/opencode-sandbox-cache:sha256-" + hash
 	cached, err := r.cached(ctx, resolved)
 	if err != nil {
 		return "", fmt.Errorf("find imported image %s: %w", resolved, err)

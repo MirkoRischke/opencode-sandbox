@@ -11,21 +11,23 @@ import (
 	m "github.com/superradcompany/microsandbox/sdk/go"
 )
 
-// The runtime stores published ports under network.ports, not the SDK's
+// The runtime reports published ports under spec.network.ports, not the SDK's
 // creation-only PortBindings field.
 func storedPortBindings(data string) ([]m.PortBinding, error) {
 	var stored struct {
-		Network struct {
-			Ports []struct {
-				Host uint16 `json:"host_port"`
-			} `json:"ports"`
-		} `json:"network"`
+		Spec struct {
+			Network struct {
+				Ports []struct {
+					Host uint16 `json:"host_port"`
+				} `json:"ports"`
+			} `json:"network"`
+		} `json:"spec"`
 	}
 	if err := json.Unmarshal([]byte(data), &stored); err != nil {
 		return nil, fmt.Errorf("read sandbox port mappings: %w", err)
 	}
-	bindings := make([]m.PortBinding, 0, len(stored.Network.Ports))
-	for _, port := range stored.Network.Ports {
+	bindings := make([]m.PortBinding, 0, len(stored.Spec.Network.Ports))
+	for _, port := range stored.Spec.Network.Ports {
 		bindings = append(bindings, m.PortBinding{Bind: "127.0.0.1", HostPort: port.Host, Protocol: m.PortProtocolTCP})
 	}
 	return bindings, nil

@@ -16,7 +16,8 @@ func networkPolicy(n config.NetworkSettings) *m.NetworkConfig {
 	for _, port := range n.HostToVM {
 		policy.Rules = append(policy.Rules, m.PolicyRule{
 			Action: m.PolicyActionAllow, Direction: m.PolicyDirectionIngress,
-			Destination: "loopback", Protocol: m.PolicyProtocolTCP, Port: strconv.Itoa(int(port.VMPort)),
+			// v0.8 also classifies the listener's loopback address as host.
+			Destination: "127.0.0.1/32", Protocol: m.PolicyProtocolTCP, Port: strconv.Itoa(int(port.VMPort)),
 		})
 	}
 	// Explicit host-service permissions precede protected-destination denies.

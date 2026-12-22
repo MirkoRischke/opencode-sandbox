@@ -32,7 +32,7 @@ func newListCommand() *cobra.Command {
 				return err
 			}
 			for _, vm := range vms {
-				if _, err := fmt.Fprintf(w, "%s\t%s\n", vm.Name(), vm.Status()); err != nil {
+				if _, err := fmt.Fprintf(w, "%s\t%s\n", vm.Name, vm.Status); err != nil {
 					return err
 				}
 			}

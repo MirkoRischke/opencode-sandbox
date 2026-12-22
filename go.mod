@@ -18,7 +18,7 @@ require (
 	github.com/knadh/koanf/v2 v2.4.1
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
-	github.com/superradcompany/microsandbox/sdk/go v0.7.15
+	github.com/superradcompany/microsandbox/sdk/go v0.8.7
 	github.com/zalando/go-keyring v0.2.9
 	golang.org/x/term v0.49.0
 )
@@ -43,6 +43,7 @@ require (
 	github.com/mitchellh/copystructure v1.2.0 // indirect
 	github.com/mitchellh/reflectwalk v1.0.2 // indirect
 	github.com/spf13/pflag v1.0.9 // indirect
+	github.com/superradcompany/microsandbox/sdk/go/core v0.8.7 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 )

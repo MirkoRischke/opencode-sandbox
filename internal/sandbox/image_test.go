@@ -13,7 +13,7 @@ import (
 func TestResolveImage(t *testing.T) {
 	t.Parallel()
 	id := "sha256:" + strings.Repeat("a", 64)
-	internal := "opencode-sandbox-cache:sha256-" + strings.Repeat("a", 64)
+	internal := "docker.io/library/opencode-sandbox-cache:sha256-" + strings.Repeat("a", 64)
 	failure := errors.New("command failed")
 	for _, tt := range []struct {
 		name         string

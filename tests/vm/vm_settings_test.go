@@ -33,7 +33,7 @@ func TestVMUsesCustomLocalImage(t *testing.T) {
 	require.Equal(t, "custom-image", execInSandbox(t, s, "cat", "/opencode-sandbox-image-marker"))
 	output, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", settings.VM.Image).Output()
 	require.NoError(t, err)
-	cacheRef := "opencode-sandbox-cache:sha256-" + strings.TrimPrefix(strings.TrimSpace(string(output)), "sha256:")
+	cacheRef := "docker.io/library/opencode-sandbox-cache:sha256-" + strings.TrimPrefix(strings.TrimSpace(string(output)), "sha256:")
 	_, err = m.Image.Get(ctx, cacheRef)
 	require.NoError(t, err, "Docker image must be imported under its identity-derived reference")
 	var config m.SandboxConfig

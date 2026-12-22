@@ -24,9 +24,10 @@ func OrphanedVMs(ctx context.Context, directory string, all bool) ([]OrphanedVM,
 	if err != nil {
 		return nil, err
 	}
+	defer closeVMs(ctx, candidates)
 	var result []OrphanedVM
 	for _, vm := range candidates {
-		if path := orphanedWorktree(ctx, vm, repositoryID); path != "" {
+		if path, _ := orphanedWorktree(ctx, vm, repositoryID); path != "" {
 			result = append(result, OrphanedVM{Name: vm.Name(), WorktreePath: path})
 		}
 	}
@@ -39,37 +40,45 @@ func RemoveOrphaned(ctx context.Context, directory string, all bool, observers .
 	if err != nil {
 		return err
 	}
+	defer closeVMs(ctx, candidates)
 	var errs []error
 	for _, vm := range candidates {
 		if ctx.Err() != nil {
 			break
 		}
-		if orphanedWorktree(ctx, vm, repositoryID) == "" {
+		path, owner := orphanedWorktree(ctx, vm, repositoryID)
+		if path == "" {
 			continue
 		}
-		current, err := vm.Refresh(ctx)
+		removed, err := removeOrphanedVM(ctx, vm, workspaceSnapshot{id: owner, name: filepath.Base(path)})
 		if err != nil {
-			logging.FromContext(ctx).Warn("Could not recheck VM status", "vm", vm.Name(), "error", err)
-			continue
-		}
-		if current.Status() != m.SandboxStatusStopped {
-			continue
-		}
-		// Remove rechecks the exact VM's lifecycle. Destroy would stop a VM
-		// that was started after the inventory, even without force.
-		if err := current.Remove(ctx); err != nil {
-			if m.IsKind(err, m.ErrSandboxStillRunning) || m.IsKind(err, m.ErrSandboxNotFound) || m.IsKind(err, m.ErrSandboxReplaced) {
-				continue
-			}
 			errs = append(errs, fmt.Errorf("remove %s: %w", vm.Name(), err))
-			continue
+		} else if removed {
+			notifyRemoval(observers, vm.Name(), nil)
 		}
-		notifyRemoval(observers, vm.Name(), nil)
 	}
 	return errors.Join(append(errs, ctx.Err())...)
 }
 
-func orphanSearch(ctx context.Context, directory string, all bool) ([]*m.SandboxHandle, string, error) {
+func removeOrphanedVM(ctx context.Context, vm *m.Sandbox, repo workspaceSnapshot) (bool, error) {
+	// The SDK's stopped-only removal takes a name. Hold the same lock as
+	// workspace creation and recheck the original handle before using that name.
+	unlock, err := repo.lock()
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	if path, _ := orphanedWorktree(ctx, vm, repo.id); path == "" {
+		return false, nil
+	}
+	err = m.SandboxCtx(vm.Context()).Remove(ctx, vm.Name())
+	if m.IsKind(err, m.ErrSandboxStillRunning) || m.IsKind(err, m.ErrSandboxNotFound) || m.IsKind(err, m.ErrSandboxReplaced) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func orphanSearch(ctx context.Context, directory string, all bool) ([]*m.Sandbox, string, error) {
 	var repositoryID string
 	labels := map[string]string{"opencode-sandbox": "", "kind": "workspace-vm"}
 	if !all {
@@ -84,20 +93,25 @@ func orphanSearch(ctx context.Context, directory string, all bool) ([]*m.Sandbox
 	return vms, repositoryID, err
 }
 
-func orphanedWorktree(ctx context.Context, vm *m.SandboxHandle, repositoryID string) string {
-	if vm.Status() != m.SandboxStatusStopped {
-		return ""
+func orphanedWorktree(ctx context.Context, vm *m.Sandbox, repositoryID string) (path, owner string) {
+	status, err := vm.Status(ctx)
+	if err != nil {
+		logging.FromContext(ctx).Warn("Could not check VM status", "vm", vm.Name(), "error", err)
+		return "", ""
 	}
-	config, err := vm.Config()
+	if status != m.SandboxStatusStopped {
+		return "", ""
+	}
+	config, err := vm.Config(ctx)
 	if err != nil {
 		logging.FromContext(ctx).Warn("Could not check VM labels", "vm", vm.Name(), "error", err)
-		return ""
+		return "", ""
 	}
-	path, err := missingLinkedWorktree(ctx, config.Labels, repositoryID)
+	path, err = missingLinkedWorktree(ctx, config.Spec.Labels, repositoryID)
 	if err != nil {
 		logging.FromContext(ctx).Warn("Could not check former worktree", "vm", vm.Name(), "error", err)
 	}
-	return path
+	return path, config.Spec.Labels["repository-id"]
 }
 
 func missingLinkedWorktree(ctx context.Context, labels map[string]string, repositoryID string) (string, error) {

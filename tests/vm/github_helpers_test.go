@@ -2,6 +2,7 @@ package sandbox_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -73,7 +74,37 @@ func storedSandboxConfigByName(t *testing.T, name string) string {
 	t.Helper()
 	handle, err := m.GetSandbox(t.Context(), name)
 	require.NoError(t, err)
-	return handle.ConfigJSON()
+	defer func() { require.NoError(t, handle.Close()) }()
+	data, err := handle.ConfigJSON(t.Context())
+	require.NoError(t, err)
+	var inspection struct {
+		Spec json.RawMessage `json:"spec"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(data), &inspection))
+	require.NotEmpty(t, inspection.Spec)
+	return string(inspection.Spec)
+}
+
+func storedGitHubCredentialReference(t *testing.T, s *sandbox.Sandbox) string {
+	t.Helper()
+	var spec struct {
+		Network struct {
+			Secrets struct {
+				Entries []struct {
+					EnvVar string `json:"env_var"`
+					Source struct {
+						Reference string `json:"reference"`
+					} `json:"source"`
+				} `json:"secrets"`
+			} `json:"secrets"`
+		} `json:"network"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(storedSandboxConfig(t, s)), &spec))
+	require.Len(t, spec.Network.Secrets.Entries, 1)
+	entry := spec.Network.Secrets.Entries[0]
+	require.Equal(t, "GH_TOKEN", entry.EnvVar)
+	require.NotEmpty(t, entry.Source.Reference)
+	return entry.Source.Reference
 }
 
 // Echo only fake credentials, never a developer token. Production credentials

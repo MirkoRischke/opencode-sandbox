@@ -155,17 +155,14 @@ func (repo workspaceSnapshot) prepare(ctx context.Context, w workspace.Workspace
 	return repo.publish(ctx, prep.Name, generation)
 }
 
-// Publication selects the captured generation before pruning the previous head.
+// Each fresh preparation needs its own native group, which is bound to the
+// source VM's identity. Keep the old groups until the new capture succeeds.
 func (repo workspaceSnapshot) publish(ctx context.Context, preparation, generation string) (string, error) {
-	snapshot, err := m.Snapshot.Create(ctx, m.SnapshotCreateOptions{
-		Name: generation, Group: repo.group, FromSandbox: preparation, Labels: repo.labels(),
+	snapshot, err := m.CreateSnapshot(ctx, m.SnapshotCreateOptions{
+		Name: generation, Group: repo.group + "-" + generation, FromSandbox: preparation, Labels: repo.labels(),
 	})
 	if err != nil {
 		return "", fmt.Errorf("capture workspace snapshot: %w", err)
-	}
-	// Independent fresh preparations diverge; native HEAD must be selected.
-	if _, err := m.Snapshot.GroupHead(ctx, repo.group+":"+generation); err != nil {
-		return "", fmt.Errorf("select workspace snapshot (captured as %s): %w", snapshot.Reference(), err)
 	}
 	if err := repo.removeMembers(ctx, snapshot.ID()); err != nil {
 		return snapshot.Reference(), fmt.Errorf("new snapshot is current, but previous snapshot cleanup failed: %w", err)
@@ -265,49 +262,65 @@ func RemoveAllSnapshots(ctx context.Context, observers ...RemovalObserver) error
 	if err := configureRuntime(); err != nil {
 		return err
 	}
-	members, err := m.Snapshot.List(ctx)
+	members, err := m.ListSnapshots(ctx)
 	if err != nil {
 		return fmt.Errorf("list workspace snapshots: %w", err)
 	}
 	repositories := map[string]workspaceSnapshot{}
 	for _, member := range members {
-		repo, managed, err := readSnapshotWorkspace(ctx, member)
+		repo, info, err := readSnapshotWorkspace(ctx, member)
 		if err != nil {
 			return err
 		}
-		if managed {
-			repositories[repo.group] = repo
+		if info != nil {
+			repositories[repo.id] = repo
 		}
 	}
-	groups := make([]string, 0, len(repositories))
-	for group := range repositories {
-		groups = append(groups, group)
+	ids := make([]string, 0, len(repositories))
+	for id := range repositories {
+		ids = append(ids, id)
 	}
-	sort.Strings(groups)
+	sort.Strings(ids)
 	var errs []error
-	for _, group := range groups {
+	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(append(errs, err)...)
 		}
-		if err := repositories[group].removeLocked(ctx, observers...); err != nil {
-			errs = append(errs, fmt.Errorf("remove %s: %w", group, err))
+		repo := repositories[id]
+		if err := repo.removeLocked(ctx, observers...); err != nil {
+			errs = append(errs, fmt.Errorf("remove snapshots for %s: %w", repo.root, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
 // Use the same ownership checks for discovery and bulk deletion.
-func readSnapshotWorkspace(ctx context.Context, member *m.SnapshotHandle) (workspaceSnapshot, bool, error) {
+func readSnapshotWorkspace(ctx context.Context, member *m.Checkpoint) (workspaceSnapshot, *m.SnapshotInfo, error) {
 	group := member.Group()
-	if group == nil || !strings.HasPrefix(*group, "oc-workspace-") || member.Scope() != m.SnapshotScopeDisk {
-		return workspaceSnapshot{}, false, nil
+	name := member.Name()
+	if group == nil || name == nil || !strings.HasPrefix(*group, "oc-workspace-") || !strings.HasPrefix(*name, "prepared-") {
+		return workspaceSnapshot{}, nil, nil
 	}
-	artifact, err := member.Open(ctx)
+	base, ok := strings.CutSuffix(*group, "-"+*name)
+	if !ok {
+		return workspaceSnapshot{}, nil, nil
+	}
+	info, err := member.Info(ctx)
 	if err != nil {
-		return workspaceSnapshot{}, false, fmt.Errorf("read snapshot %s: %w", member.Reference(), err)
+		return workspaceSnapshot{}, nil, fmt.Errorf("read snapshot %s: %w", member.Reference(), err)
 	}
-	repo, managed := managedSnapshotWorkspace(*group, artifact.Labels())
-	return repo, managed, nil
+	if info.Scope != m.SnapshotScopeDisk {
+		return workspaceSnapshot{}, nil, nil
+	}
+	labels, err := member.Labels(ctx)
+	if err != nil {
+		return workspaceSnapshot{}, nil, fmt.Errorf("read snapshot labels %s: %w", member.Reference(), err)
+	}
+	repo, managed := managedSnapshotWorkspace(base, labels)
+	if !managed {
+		return workspaceSnapshot{}, nil, nil
+	}
+	return repo, info, nil
 }
 
 func managedSnapshotWorkspace(group string, labels map[string]string) (workspaceSnapshot, bool) {
@@ -336,72 +349,69 @@ func (r workspaceSnapshot) removeLockedIn(ctx context.Context, cacheDir string, 
 }
 
 func (repo workspaceSnapshot) remove(ctx context.Context, observers ...RemovalObserver) error {
-	head, err := repo.head(ctx)
-	if err != nil {
-		return err
-	}
-	keep := ""
-	if head != nil {
-		keep = head.ID()
-	}
-	// Native deletion refuses to remove HEAD while other members still exist.
-	if err := repo.removeMembers(ctx, keep, observers...); err != nil {
-		return err
-	}
-	if head != nil {
-		size := head.SizeBytes()
-		if err := head.Remove(ctx, false); err != nil {
-			return fmt.Errorf("remove workspace snapshot: %w", err)
-		}
-		notifyRemoval(observers, head.Reference(), size)
-	}
-	return nil
+	return repo.removeMembers(ctx, "", observers...)
 }
 
-func (r workspaceSnapshot) head(ctx context.Context) (*m.SnapshotHandle, error) {
-	head, err := m.Snapshot.Get(ctx, r.group)
-	if m.IsKind(err, m.ErrSnapshotNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("find workspace snapshot: %w", err)
-	}
-	artifact, err := head.Open(ctx)
+func (r workspaceSnapshot) head(ctx context.Context) (*m.Checkpoint, error) {
+	members, err := r.members(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if !r.owns(artifact.Labels()) || artifact.Scope() != m.SnapshotScopeDisk {
-		return nil, fmt.Errorf("snapshot group %s is not this workspace's managed disk baseline", r.group)
+	if len(members) == 0 {
+		return nil, nil
 	}
-	return head, nil
+	return members[0].checkpoint, nil
+}
+
+type workspaceCheckpoint struct {
+	checkpoint *m.Checkpoint
+	info       SnapshotInfo
+}
+
+func (r workspaceSnapshot) members(ctx context.Context) ([]workspaceCheckpoint, error) {
+	members, err := m.ListSnapshots(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list workspace snapshots: %w", err)
+	}
+	var results []workspaceCheckpoint
+	for _, member := range members {
+		group := member.Group()
+		if group == nil || !strings.HasPrefix(*group, r.group+"-prepared-") {
+			continue
+		}
+		owner, info, err := readSnapshotWorkspace(ctx, member)
+		if err != nil {
+			return nil, err
+		}
+		if info == nil || owner.id != r.id {
+			return nil, fmt.Errorf("snapshot %s is not this workspace's managed disk baseline", member.Reference())
+		}
+		results = append(results, workspaceCheckpoint{checkpoint: member, info: snapshotInfo(member, info)})
+	}
+	sort.Slice(results, func(i, j int) bool { return newerSnapshot(results[i].info, results[j].info) })
+	return results, nil
 }
 
 func (r workspaceSnapshot) removeMembers(ctx context.Context, keepID string, observers ...RemovalObserver) error {
-	members, err := m.Snapshot.List(ctx)
+	members, err := r.members(ctx)
 	if err != nil {
 		return err
 	}
-	var targets []*m.SnapshotHandle
-	for _, member := range members {
-		group := member.Group()
-		if group == nil || *group != r.group || member.ID() == keepID {
+	// Remove the current generation last so a partial cleanup does not
+	// make an older snapshot the current baseline.
+	for i := len(members) - 1; i >= 0; i-- {
+		member := members[i]
+		if member.checkpoint.ID() == keepID {
 			continue
 		}
-		artifact, err := member.Open(ctx)
+		group, err := m.SnapshotCtx(member.checkpoint.Context()).Get(ctx, *member.checkpoint.Group())
 		if err != nil {
-			return err
+			return fmt.Errorf("find snapshot group for %s: %w", member.info.Reference, err)
 		}
-		if !r.owns(artifact.Labels()) {
-			return fmt.Errorf("refusing to delete unrelated snapshot %s", member.Reference())
+		if _, err := group.Remove(ctx); err != nil {
+			return fmt.Errorf("remove workspace snapshot %s: %w", member.info.Reference, err)
 		}
-		targets = append(targets, member)
-	}
-	for _, member := range targets {
-		size := member.SizeBytes()
-		if err := member.Remove(ctx, true); err != nil {
-			return fmt.Errorf("remove old workspace snapshot: %w", err)
-		}
-		notifyRemoval(observers, member.Reference(), size)
+		notifyRemoval(observers, member.info.Reference, member.info.SizeBytes)
 	}
 	return nil
 }
@@ -458,7 +468,7 @@ func connectOrRestore(ctx context.Context, name string, w workspace.Workspace, s
 	return workspaceConnection{vm: vm, created: err == nil}, err
 }
 
-func restoreWorktree(ctx context.Context, head *m.SnapshotHandle, name string, w workspace.Workspace, secrets []Secret, settings config.Settings, stateDir string) (*m.Sandbox, error) {
+func restoreWorktree(ctx context.Context, head *m.Checkpoint, name string, w workspace.Workspace, secrets []Secret, settings config.Settings, stateDir string) (*m.Sandbox, error) {
 	policy := networkPolicy(settings.Network)
 	// Restore accepts host policy only, not HTTP/TLS creation settings.
 	policy.HTTP = nil
@@ -479,11 +489,10 @@ func restoreWorktree(ctx context.Context, head *m.SnapshotHandle, name string, w
 		return nil, fmt.Errorf("restore workspace snapshot: %w", err)
 	}
 	defer restored.Close() //nolint:errcheck // Release the original handle on every path; the restarted handle belongs to the caller.
-	handle, err := configureRestoredWorktree(ctx, restored, name, w, secrets, settings.GitHub != nil)
-	if err != nil {
+	if err := configureRestoredWorktree(ctx, restored, w, secrets, settings.GitHub != nil); err != nil {
 		return nil, discardRestoredVM(restored, err)
 	}
-	restarted, err := handle.StartDetached(ctx)
+	restarted, err := restored.Restart(ctx, m.WithRestartDetached())
 	if err != nil {
 		return nil, discardRestoredVM(restored, fmt.Errorf("start configured restored VM: %w", err))
 	}
@@ -498,11 +507,11 @@ func discardRestoredVM(restored *m.Sandbox, cause error) error {
 	return errors.Join(cause, restored.Destroy(cleanup))
 }
 
-func configureRestoredWorktree(ctx context.Context, restored *m.Sandbox, name string, w workspace.Workspace, secrets []Secret, githubApp bool) (*m.SandboxHandle, error) {
+func configureRestoredWorktree(ctx context.Context, restored *m.Sandbox, w workspace.Workspace, secrets []Secret, githubApp bool) error {
 	// Do not execute project commands until host credentials/labels/workdir are
 	// configured. Snapshot restore itself has no secret creation interface.
 	if err := restored.Stop(ctx); err != nil {
-		return nil, fmt.Errorf("stop restored VM: %w", err)
+		return fmt.Errorf("stop restored VM: %w", err)
 	}
 	patch := restoredWorktreePatch(w, secrets)
 	if githubApp {
@@ -515,27 +524,23 @@ func configureRestoredWorktree(ctx context.Context, restored *m.Sandbox, name st
 	if len(secrets) == 0 {
 		patch.Secrets[tlsBootstrap] = m.SecretModifySpec{Value: "not-a-credential", AllowedHosts: []string{"opencode-sandbox.invalid"}}
 	}
-	handle, err := m.GetSandbox(ctx, name)
+	plan, err := restored.Modify(ctx, patch)
 	if err != nil {
-		return nil, fmt.Errorf("find restored VM: %w", err)
-	}
-	plan, err := handle.Modify(ctx, patch)
-	if err != nil {
-		return nil, fmt.Errorf("configure restored VM credentials and labels: %w", err)
+		return fmt.Errorf("configure restored VM credentials and labels: %w", err)
 	}
 	if !plan.Applied {
-		return nil, fmt.Errorf("configure restored VM credentials and labels: modification not applied")
+		return fmt.Errorf("configure restored VM credentials and labels: modification not applied")
 	}
 	if len(secrets) == 0 {
-		plan, err = handle.Modify(ctx, m.ModifyOptions{Policy: m.ModificationPolicyNextStart, SecretsRemove: []string{tlsBootstrap}})
+		plan, err = restored.Modify(ctx, m.ModifyOptions{Policy: m.ModificationPolicyNextStart, SecretsRemove: []string{tlsBootstrap}})
 		if err != nil {
-			return nil, fmt.Errorf("finalize restored VM TLS inspection: %w", err)
+			return fmt.Errorf("finalize restored VM TLS inspection: %w", err)
 		}
 		if !plan.Applied {
-			return nil, fmt.Errorf("finalize restored VM TLS inspection: modification not applied")
+			return fmt.Errorf("finalize restored VM TLS inspection: modification not applied")
 		}
 	}
-	return handle, nil
+	return nil
 }
 
 func restoredWorktreePatch(w workspace.Workspace, secrets []Secret) m.ModifyOptions {

@@ -41,11 +41,18 @@ func TestGitHubAppAccessChangesOnVMLaunch(t *testing.T) {
 		require.NoError(t, s.Exec(ctx, nil, &out, &out, args...), "output: %s", out.String())
 		return out.String()
 	}
-	configJSON := func(s *Sandbox) string {
+	storedSecrets := func(s *Sandbox) any {
 		t.Helper()
 		handle, err := m.GetSandbox(ctx, s.Name)
 		require.NoError(t, err)
-		return handle.ConfigJSON()
+		defer func() { require.NoError(t, handle.Close()) }()
+		config, err := handle.Config(ctx)
+		require.NoError(t, err)
+		secrets, ok := config.Spec.Network["secrets"].(map[string]any)
+		if !ok {
+			return nil
+		}
+		return secrets["secrets"]
 	}
 
 	read := githubapp.Token{Value: "fixture-read-only", ExpiresAt: time.Now().Add(time.Hour)}
@@ -64,7 +71,8 @@ func TestGitHubAppAccessChangesOnVMLaunch(t *testing.T) {
 
 	second := launch(readWrite)
 	require.Equal(t, "$MSB_GH_READ_TOKEN\n", exec(second, "printenv", "GH_READ_TOKEN"))
-	require.Contains(t, configJSON(second), write.Value)
+	beforeRotation := storedSecrets(second)
+	require.NotEmpty(t, beforeRotation)
 	require.Contains(t, exec(second, "cat", sandboxInstructions), "acme/widget")
 	bootID := exec(second, "cat", "/proc/sys/kernel/random/boot_id")
 	rotated := githubapp.Token{Value: "fixture-rotated-write", ExpiresAt: time.Now().Add(time.Hour)}
@@ -74,13 +82,14 @@ func TestGitHubAppAccessChangesOnVMLaunch(t *testing.T) {
 	}}
 	_, err = second.rotateGitHubToken(ctx, refreshAuth, readWrite.bindings(false)[0])
 	require.NoError(t, err)
-	require.Contains(t, configJSON(second), rotated.Value)
+	afterRotation := storedSecrets(second)
+	require.NotEqual(t, beforeRotation, afterRotation)
 	require.Equal(t, bootID, exec(second, "cat", "/proc/sys/kernel/random/boot_id"))
 	require.Equal(t, "$MSB_GH_TOKEN\n", exec(second, "printenv", "GH_TOKEN"))
 	require.NoError(t, second.Shutdown())
 
 	third := launch(readOnly)
-	require.NotContains(t, configJSON(third), rotated.Value)
+	require.NotEqual(t, afterRotation, storedSecrets(third))
 	require.NotContains(t, exec(third, "printenv"), "GH_READ_TOKEN=")
 	instructions := exec(third, "cat", sandboxInstructions)
 	require.Contains(t, instructions, "read repositories covered by the app")
@@ -89,7 +98,7 @@ func TestGitHubAppAccessChangesOnVMLaunch(t *testing.T) {
 
 	settings.GitHub = nil
 	fourth := launch(nil)
-	require.NotContains(t, configJSON(fourth), read.Value)
+	require.Empty(t, storedSecrets(fourth))
 	require.NotContains(t, exec(fourth, "printenv"), "GH_TOKEN=")
 	require.NotContains(t, exec(fourth, "cat", sandboxInstructions), "GitHub App access")
 	require.NoError(t, fourth.Shutdown())
