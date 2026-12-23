@@ -24,8 +24,7 @@ func TestConfiguredMountModes(t *testing.T) {
 		{Source: t.TempDir(), Target: "/opt/copy", Mode: "copy"},
 	}
 	require.NoError(t, settings.Validate())
-	mounts := map[string]m.MountConfig{}
-	addFileMounts(mounts, settings)
+	mounts := fileMounts(settings)
 	for _, file := range settings.Files[:4] {
 		require.Equal(t, file.Source, mounts[file.Target].Bind)
 		require.Equal(t, &m.MountOwner{UID: 0, GID: 0}, mounts[file.Target].Owner)
@@ -35,6 +34,28 @@ func TestConfiguredMountModes(t *testing.T) {
 	require.True(t, mounts["/opt/legacy"].Readonly)
 	require.True(t, mounts["/opt/read-only"].Readonly)
 	require.False(t, mounts["/opt/writable"].Readonly)
+}
+
+func TestFileMountPatchLeavesUntrackedMountsAlone(t *testing.T) {
+	t.Parallel()
+	stored := &m.SandboxConfigInspection{Spec: m.SandboxInspectionSpec{
+		Mounts: []map[string]any{
+			{"type": "Bind", "guest": "/mnt/files"},
+			{"type": "Bind", "guest": "/mnt/state"},
+			{"type": "Owned", "guest": "/var/lib/docker"},
+		},
+	}}
+	patch, err := fileMountPatch(stored, `{"/mnt/files":true,"/mnt/missing":false}`, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"/mnt/files"}, patch.MountsRemove)
+
+	desired := map[string]m.MountConfig{"/mnt/state/nested": m.Mount.Bind(t.TempDir(), m.MountOptions{})}
+	_, err = fileMountPatch(stored, `{}`, desired)
+	require.ErrorContains(t, err, `overlaps an existing mount "/mnt/state"`)
+
+	desired = map[string]m.MountConfig{"/mnt/files": m.Mount.Bind(t.TempDir(), m.MountOptions{})}
+	_, err = fileMountPatch(stored, `{"/mnt/files":false}`, desired)
+	require.ErrorContains(t, err, `cannot switch between a file and a directory`)
 }
 
 func TestMountsCannotOverlapManagedMounts(t *testing.T) {

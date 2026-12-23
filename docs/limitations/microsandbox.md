@@ -594,6 +594,21 @@ same Microsandbox catalog do not share that lock.
 
 ## Issues needing verification, not confirmed upstream bugs
 
+### Changing an existing bind target between a file and directory
+
+Source rechecked with Go SDK/runtime v0.8.7. Native next-start modification
+can replace a bind at the same guest path. On boot, agentd creates the new mount
+point on the retained disk: a directory needs `create_dir_all`, while a file
+needs a regular file. A mountpoint of the opposite kind can prevent boot.
+The launcher rejects this change for a tracked target and asks for a different
+guest path. It does not remove existing guest files or directories.
+
+- Evidence: [agentd mount initialization](https://github.com/superradcompany/microsandbox/blob/v0.8.7/crates/agentd/lib/init.rs#L690-L746).
+  This was verified by source inspection; the launcher guard has unit coverage.
+- Upgrade check: replace a file bind with a directory bind at the same guest
+  target on a stopped disposable VM, then verify both boot and preservation of
+  pre-existing guest data. Repeat in the reverse direction.
+
 ### Parallel VM tests can time out during restored VM configuration
 
 Observed in four-way `mise run verify` runs on Linux with Go SDK/runtime

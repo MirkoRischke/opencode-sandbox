@@ -28,8 +28,11 @@ An allowed target may still be unavailable or require authentication.
 If access is blocked, report the required hostname to the user. Do not attempt
 to bypass the network policy.
 
+{{template "mounts" .ReadOnlyMounts}}
+{{define "mounts" -}}
+<!-- opencode-sandbox:mounts -->
 ## Read-only host mounts
-{{range .ReadOnlyMounts}}
+{{range .}}
 - {{printf "%q" .}}
 {{else}}
 No additional read-only host mounts.
@@ -37,6 +40,8 @@ No additional read-only host mounts.
 Reading these mounts is allowed. Do not edit, delete, rename, change permissions,
 or write generated files beneath them. Copy inputs into guest-writable storage
 if modifications are needed.
+<!-- opencode-sandbox:mounts-end -->
+{{end -}}
 {{define "github" -}}
 {{if eq .Mode "read-write" -}}
 <!-- opencode-sandbox:github -->

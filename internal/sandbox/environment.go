@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"text/template"
 
 	"opencode-sandbox/internal/config"
@@ -69,8 +72,52 @@ mv -f -- "$tmp" "$file"
 	return nil
 }
 
-// configureEnvironment runs only for newly created VMs, including snapshot restores.
-// Existing VMs retain the instructions describing their original applied settings.
+func (s *Sandbox) refreshMountInstructions(ctx context.Context) error {
+	var output bytes.Buffer
+	if err := s.Exec(ctx, nil, &output, nil, "findmnt", "--json", "--list", "--types", "virtiofs", "--output", "TARGET,VFS-OPTIONS"); err != nil {
+		return fmt.Errorf("inspect active host mounts: %w", err)
+	}
+	var mounts struct {
+		Filesystems []struct {
+			Target  string `json:"target"`
+			Options string `json:"vfs-options"`
+		} `json:"filesystems"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &mounts); err != nil {
+		return fmt.Errorf("decode active host mounts: %w", err)
+	}
+	var readOnly []string
+	for _, mount := range mounts.Filesystems {
+		if !config.MountTargetsOverlap(mount.Target, "/.msb") && slices.Contains(strings.Split(mount.Options, ","), "ro") {
+			readOnly = append(readOnly, mount.Target)
+		}
+	}
+	slices.Sort(readOnly)
+	var contents bytes.Buffer
+	if err := sandboxInstructionsTemplate.ExecuteTemplate(&contents, "mounts", readOnly); err != nil {
+		return fmt.Errorf("render host mount instructions: %w", err)
+	}
+	err := s.Exec(ctx, &contents, nil, nil, "bash", "-eu", "-c", `
+file=$1
+grep -qx '<!-- opencode-sandbox:mounts -->' "$file" || exit 0
+grep -qx '<!-- opencode-sandbox:mounts-end -->' "$file" || exit 0
+tmp=$(mktemp "$file.XXXXXX")
+trap 'rm -f -- "$tmp"' EXIT
+sed '/^<!-- opencode-sandbox:mounts -->$/,$d' "$file" > "$tmp"
+cat >> "$tmp"
+sed '1,/^<!-- opencode-sandbox:mounts-end -->$/d' "$file" >> "$tmp"
+if ! cmp -s "$file" "$tmp"; then
+  chmod 644 "$tmp"
+  mv -f -- "$tmp" "$file"
+fi
+`, "sandbox-mount-instructions", sandboxInstructions)
+	if err != nil {
+		return fmt.Errorf("refresh host mount instructions: %w", err)
+	}
+	return nil
+}
+
+// Configure the original network instructions when a VM is created or restored.
 func (s *Sandbox) configureEnvironment(ctx context.Context, settings config.Settings) error {
 	environment := environmentInstructions{
 		Unrestricted: settings.Network.Unrestricted,
@@ -82,6 +129,7 @@ func (s *Sandbox) configureEnvironment(ctx context.Context, settings config.Sett
 		}
 		environment.ReadOnlyMounts = append(environment.ReadOnlyMounts, mount.Target)
 	}
+	slices.Sort(environment.ReadOnlyMounts)
 	contents, err := renderEnvironmentInstructions(environment)
 	if err != nil {
 		return err

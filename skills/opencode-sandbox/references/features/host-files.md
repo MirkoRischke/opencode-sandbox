@@ -65,9 +65,15 @@ mode = "mount-rw"
 
 - File mappings accumulate across config files. Remove a mapping from the
   config that defines it.
-- Recreate the VM to apply changes, including mode changes. Rebuild the
-  [snapshot](snapshots.md) if you change or remove a mount target used by the
-  baseline.
+- The launcher saves added, changed, and removed bind mounts for the next VM
+  start. If the VM is still running, stop it and relaunch. The VM's disks are
+  preserved. VMs created before mount tracking was added need to be recreated
+  once to use this behavior.
+- Use a different guest target when switching between a file and directory.
+  Microsandbox leaves the original mountpoint on the guest disk.
+- Changes to `copy` entries still require recreating the VM. After moving or
+  removing a target used by the baseline, rebuild the [snapshot](snapshots.md)
+  before restoring any new VM from it, including a new linked worktree.
 - Mounted contents are not captured in snapshots. Copied files are. Removing
   a copy entry does not erase a copy already saved in the baseline.
 

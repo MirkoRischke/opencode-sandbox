@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -91,6 +92,11 @@ func prepareWorkspace(ctx context.Context, w workspace.Workspace, secrets []Secr
 			return nil, errors.Join(err, s.Remove(cleanup))
 		}
 	}
+	if connection.refreshMountInstructions {
+		if err := s.refreshMountInstructions(ctx); err != nil {
+			return nil, errors.Join(err, s.Shutdown())
+		}
+	}
 	if github != nil || connection.refreshGitHubInstructions {
 		if err := s.configureGitHubInstructions(ctx, github); err != nil {
 			return nil, errors.Join(err, s.Shutdown())
@@ -144,7 +150,7 @@ func sandboxOptions(w workspace.Workspace, settings launcherconfig.Settings, kin
 	mounts["/var/lib/docker"] = m.Mount.Owned(m.OwnedVolumeOptions{
 		Kind: m.VolumeKindDisk, SizeMiB: settings.VM.DockerDiskMiB,
 	})
-	addFileMounts(mounts, settings)
+	maps.Copy(mounts, fileMounts(settings))
 	opts := []m.SandboxOption{
 		m.WithImage(settings.VM.Image), m.WithPullPolicy(m.PullPolicyNever),
 		m.WithCPUs(settings.VM.CPUs), m.WithMemory(settings.VM.MemoryMiB),

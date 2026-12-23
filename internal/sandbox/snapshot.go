@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -420,6 +421,7 @@ type workspaceConnection struct {
 	vm                        *m.Sandbox
 	created                   bool
 	refreshGitHubInstructions bool
+	refreshMountInstructions  bool
 }
 
 func connectOrRestore(ctx context.Context, name string, w workspace.Workspace, secrets []Secret, settings config.Settings, github *githubAuth, diagnostics DiagnosticsOptions, stateDir string) (workspaceConnection, error) {
@@ -427,7 +429,7 @@ func connectOrRestore(ctx context.Context, name string, w workspace.Workspace, s
 	handle, err := m.GetSandbox(ctx, name)
 	if err == nil {
 		logger.Info("Reusing workspace VM")
-		return connectWithSecrets(ctx, handle, github.secrets(secrets, false), github != nil)
+		return resumeWorkspace(ctx, handle, github.secrets(secrets, false), settings)
 	}
 	if !m.IsKind(err, m.ErrSandboxNotFound) {
 		return workspaceConnection{}, fmt.Errorf("find worktree VM: %w", err)
@@ -440,7 +442,7 @@ func connectOrRestore(ctx context.Context, name string, w workspace.Workspace, s
 	defer unlock()
 	// A concurrent launch may have created this VM before we took the lock.
 	if handle, err := m.GetSandbox(ctx, name); err == nil {
-		return connectWithSecrets(ctx, handle, github.secrets(secrets, false), github != nil)
+		return resumeWorkspace(ctx, handle, github.secrets(secrets, false), settings)
 	} else if !m.IsKind(err, m.ErrSandboxNotFound) {
 		return workspaceConnection{}, fmt.Errorf("find worktree VM: %w", err)
 	}
@@ -472,15 +474,28 @@ func restoreWorktree(ctx context.Context, head *m.Checkpoint, name string, w wor
 	policy := networkPolicy(settings.Network)
 	// Restore accepts host policy only, not HTTP/TLS creation settings.
 	policy.HTTP = nil
+	mounts := fileMounts(settings)
+	directories, err := fileMountKinds(mounts)
+	if err != nil {
+		return nil, err
+	}
+	workdir := guestWorkspaceDir(w)
+	labels := workspaceLabels(w, workspaceVMKind)
+	labels[fileMountTargetsLabel] = encodeFileMountKinds(directories)
+	if settings.GitHub != nil {
+		labels[githubAppLabel] = ""
+	}
 	restore := m.RestoreConfig{
 		CPUs: &settings.VM.CPUs, MemoryMiB: &settings.VM.MemoryMiB, NetworkPolicy: policy,
 		Volumes: workspaceMounts(w),
 		Ports:   portBindings(settings.Network.HostToVM),
+		Labels:  labels,
+		Workdir: &workdir,
 	}
 	if err := addStateMounts(restore.Volumes, w, settings.State, stateDir); err != nil {
 		return nil, err
 	}
-	addFileMounts(restore.Volumes, settings)
+	maps.Copy(restore.Volumes, mounts)
 	if settings.Network.Diagnostics {
 		restore.LogLevel = m.LogLevelDebug
 	}
@@ -489,7 +504,7 @@ func restoreWorktree(ctx context.Context, head *m.Checkpoint, name string, w wor
 		return nil, fmt.Errorf("restore workspace snapshot: %w", err)
 	}
 	defer restored.Close() //nolint:errcheck // Release the original handle on every path; the restarted handle belongs to the caller.
-	if err := configureRestoredWorktree(ctx, restored, w, secrets, settings.GitHub != nil); err != nil {
+	if err := configureRestoredWorktree(ctx, restored, secrets); err != nil {
 		return nil, discardRestoredVM(restored, err)
 	}
 	restarted, err := restored.Restart(ctx, m.WithRestartDetached())
@@ -507,16 +522,12 @@ func discardRestoredVM(restored *m.Sandbox, cause error) error {
 	return errors.Join(cause, restored.Destroy(cleanup))
 }
 
-func configureRestoredWorktree(ctx context.Context, restored *m.Sandbox, w workspace.Workspace, secrets []Secret, githubApp bool) error {
-	// Do not execute project commands until host credentials/labels/workdir are
-	// configured. Snapshot restore itself has no secret creation interface.
+func configureRestoredWorktree(ctx context.Context, restored *m.Sandbox, secrets []Secret) error {
+	// Configure credentials before running project commands; restore has no secret creation interface.
 	if err := restored.Stop(ctx); err != nil {
 		return fmt.Errorf("stop restored VM: %w", err)
 	}
-	patch := restoredWorktreePatch(w, secrets)
-	if githubApp {
-		patch.Labels[githubAppLabel] = ""
-	}
+	patch := restoredSecretPatch(secrets)
 	// The restore interface cannot enable TLS inspection directly. A temporary
 	// non-credential secret activates the runtime's supported TLS transition;
 	// removing it leaves interception enabled. Never expose this to project code.
@@ -526,10 +537,10 @@ func configureRestoredWorktree(ctx context.Context, restored *m.Sandbox, w works
 	}
 	plan, err := restored.Modify(ctx, patch)
 	if err != nil {
-		return fmt.Errorf("configure restored VM credentials and labels: %w", err)
+		return fmt.Errorf("configure restored VM credentials: %w", err)
 	}
 	if !plan.Applied {
-		return fmt.Errorf("configure restored VM credentials and labels: modification not applied")
+		return fmt.Errorf("configure restored VM credentials: modification not applied")
 	}
 	if len(secrets) == 0 {
 		plan, err = restored.Modify(ctx, m.ModifyOptions{Policy: m.ModificationPolicyNextStart, SecretsRemove: []string{tlsBootstrap}})
@@ -543,11 +554,11 @@ func configureRestoredWorktree(ctx context.Context, restored *m.Sandbox, w works
 	return nil
 }
 
-func restoredWorktreePatch(w workspace.Workspace, secrets []Secret) m.ModifyOptions {
-	patch := workspaceVMLabelPatch(w)
-	patch.Policy = m.ModificationPolicyNextStart
-	patch.Workdir = guestWorkspaceDir(w)
-	patch.Secrets = make(map[string]m.SecretModifySpec, len(secrets))
+func restoredSecretPatch(secrets []Secret) m.ModifyOptions {
+	patch := m.ModifyOptions{
+		Policy:  m.ModificationPolicyNextStart,
+		Secrets: make(map[string]m.SecretModifySpec, len(secrets)),
+	}
 	for _, secret := range secrets {
 		patch.Secrets[secret.entry.EnvVar] = secret.modifySpec()
 	}

@@ -78,12 +78,9 @@ func TestSnapshotDiscoverySharesLinkedWorktrees(t *testing.T) {
 		"linked-worktree":  "true",
 		"git-common-dir":   filepath.Join(repository.Root(), ".git"),
 	}, linkedLabels)
-	restored := restoredWorktreePatch(aliasedWorktree, nil)
-	require.Equal(t, linkedLabels, restored.Labels)
-	require.Empty(t, restored.LabelsRemove)
 	linkedLabels["kind"] = "workspace-preparation"
 	require.Equal(t, linkedLabels, workspaceLabels(aliasedWorktree, preparationVMKind))
-	mainCheckout := restoredWorktreePatch(repository, nil)
+	mainCheckout := workspaceVMLabelPatch(repository)
 	require.NotContains(t, mainCheckout.Labels, "linked-worktree")
 	require.NotContains(t, mainCheckout.Labels, "git-common-dir")
 	require.ElementsMatch(t, []string{"linked-worktree", "git-common-dir"}, mainCheckout.LabelsRemove)
@@ -104,12 +101,8 @@ func TestRestoredSecretsKeepValuesHostSideAndRetainDestinationScope(t *testing.T
 		Allow: []string{"github.com"}, Substitution: m.SecretSubstitution{HeaderFields: []string{"authorization"}},
 		AllowPlaceholderFor: []string{"example.org"}, RequireTLSIdentity: &requireTLS,
 	})}
-	w, err := workspace.Resolve(t.Context(), t.TempDir())
-	require.NoError(t, err)
-	patch := restoredWorktreePatch(w, []Secret{secret})
+	patch := restoredSecretPatch([]Secret{secret})
 	require.Equal(t, m.ModificationPolicyNextStart, patch.Policy)
-	require.Equal(t, filepath.Join("/root/workspace", filepath.Base(w.Root())), patch.Workdir)
-	require.Equal(t, w.ID(), patch.Labels["workspace-id"])
 	require.Empty(t, patch.Env, "never put resolved credentials in guest environment")
 	require.Equal(t, "synthetic-secret", patch.Secrets["GH_TOKEN"].Value)
 	require.Equal(t, "$MSB_GH_TOKEN", patch.Secrets["GH_TOKEN"].Placeholder)
@@ -118,7 +111,6 @@ func TestRestoredSecretsKeepValuesHostSideAndRetainDestinationScope(t *testing.T
 	require.Equal(t, secret.entry.Passthrough, patch.Secrets["GH_TOKEN"].AllowPlaceholderFor)
 	require.Equal(t, secret.entry.RequireTLSIdentity, patch.Secrets["GH_TOKEN"].RequireTLSIdentity)
 	require.Equal(t, secret.entry.ViolationAction, patch.Secrets["GH_TOKEN"].ViolationAction)
-	require.Contains(t, patch.Labels, "opencode-sandbox")
 }
 
 func TestSnapshotLockSerializesOnlyTheSameRepository(t *testing.T) { //nolint:paralleltest // Concurrent subprocess tests can briefly inherit flock descriptors.

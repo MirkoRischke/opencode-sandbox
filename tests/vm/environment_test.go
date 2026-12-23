@@ -32,9 +32,8 @@ func TestSandboxInstructionsDescribeGuestFilesAndSurviveReconnect(t *testing.T) 
 	require.Contains(t, instructions, `"`+target+`"`)
 	require.NotContains(t, instructions, source)
 	require.Equal(t, userConfig, execInSandbox(t, s, "cat", target))
-	// A modified file proves reconnect does not even rewrite identical instructions.
+	// A modified file proves refreshing the mounts preserves unrelated instructions.
 	execInSandbox(t, s, "bash", "-eu", "-c", `printf '\nretained on reconnect\n' >> "$1"`, "test", guestInstructions)
-	instructions = execInSandbox(t, s, "cat", guestInstructions)
 	require.NoError(t, s.Shutdown())
 	settings.Network.Unrestricted = true
 	settings.Files = nil
@@ -43,6 +42,11 @@ func TestSandboxInstructionsDescribeGuestFilesAndSurviveReconnect(t *testing.T) 
 	resumed, err := sandbox.Prepare(ctx, s.Worktree, nil, settings)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, resumed.Shutdown()) }()
-	require.Equal(t, instructions, execInSandbox(t, resumed, "cat", guestInstructions))
-	require.Equal(t, userConfig, execInSandbox(t, resumed, "cat", target))
+	instructions = execInSandbox(t, resumed, "cat", guestInstructions)
+	require.Contains(t, instructions, "- GitHub.com\n")
+	require.NotContains(t, instructions, "Public internet access is allowed")
+	require.Contains(t, instructions, "retained on reconnect")
+	require.Contains(t, instructions, "No additional read-only host mounts")
+	require.NotContains(t, instructions, target)
+	execInSandbox(t, resumed, "bash", "-eu", "-c", `! mountpoint -q -- "$1"`, "test", target)
 }

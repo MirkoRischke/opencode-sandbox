@@ -175,7 +175,7 @@ func ValidateSecretValue(value string) error {
 	return nil
 }
 
-func connectWithSecrets(ctx context.Context, handle *m.Sandbox, secrets []Secret, githubApp bool) (_ workspaceConnection, err error) {
+func resumeWorkspace(ctx context.Context, handle *m.Sandbox, secrets []Secret, settings config.Settings) (_ workspaceConnection, err error) {
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, handle.Close())
@@ -202,6 +202,10 @@ func connectWithSecrets(ctx context.Context, handle *m.Sandbox, secrets []Secret
 	if err != nil {
 		return workspaceConnection{}, fmt.Errorf("read stored VM configuration: %w", err)
 	}
+	if err := reconcileFileMounts(ctx, handle, status, stored, settings); err != nil {
+		return workspaceConnection{}, err
+	}
+	githubApp := settings.GitHub != nil
 	_, wasGitHubApp := stored.Spec.Labels[githubAppLabel]
 	if githubApp || wasGitHubApp {
 		if err := reconcileGitHubSecrets(ctx, handle, secrets, githubApp); err != nil {
@@ -214,7 +218,8 @@ func connectWithSecrets(ctx context.Context, handle *m.Sandbox, secrets []Secret
 	if err := handle.Detach(ctx); err != nil {
 		return workspaceConnection{}, fmt.Errorf("detach sandbox: %w", err)
 	}
-	return workspaceConnection{vm: handle, refreshGitHubInstructions: wasGitHubApp}, nil
+	_, trackedMounts := stored.Spec.Labels[fileMountTargetsLabel]
+	return workspaceConnection{vm: handle, refreshGitHubInstructions: wasGitHubApp, refreshMountInstructions: trackedMounts}, nil
 }
 
 func reconcileGitHubSecrets(ctx context.Context, handle *m.Sandbox, secrets []Secret, appEnabled bool) error {
