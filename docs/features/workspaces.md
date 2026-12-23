@@ -7,7 +7,8 @@ ports. Run `opencode-sandbox` from the directory you want to work in.
 
 1. [Choose a workspace](#choose-a-workspace)
 2. [Launch, stop, and resume](#launch-stop-and-resume)
-3. [Set VM resources](#set-vm-resources)
+3. [Open another terminal in the same VM](#open-another-terminal-in-the-same-vm)
+4. [Set VM resources](#set-vm-resources)
 
 ## Choose a workspace
 
@@ -33,12 +34,34 @@ ports. Run `opencode-sandbox` from the directory you want to work in.
    [restores or prepares a baseline](snapshots.md).
 2. Use your [coding agent](coding-agents.md) in the guest. When you quit the
    agent, you land in Bash.
-3. Exit Bash to stop the VM. Run `opencode-sandbox` again to resume it.
+3. Exit Bash in the original launcher terminal to stop the VM. Run
+   `opencode-sandbox` again to resume it.
 
 Guest disks survive stop/start but are deleted by `opencode-sandbox remove`.
 Use [persistent workspace state](persistent-state.md) for selected directories
 that should survive removal. See [resource cleanup](cleanup.md) for the
 difference between removing a VM, deleting a baseline, and pruning a workspace.
+
+## Open another terminal in the same VM
+
+Use a second terminal to run tests, inspect logs, or start another agent in the
+same checkout. Keep the original launcher open. In a new host terminal, go to
+the exact directory you launched from and run:
+
+```sh
+opencode-sandbox attach
+```
+
+This opens interactive Bash in the guest workspace. Run `opencode` there if you
+want a second OpenCode session. Both terminals share the checkout, guest
+services, and VM state. Use a separate Git worktree if you want independent
+edits or guest ports.
+
+Exit the attached shell to close just that terminal. Stopping the VM from the
+original launcher disconnects all attached terminals. If `attach` reports that
+the VM isn't running, start it with `opencode-sandbox` first. Avoid closing the
+launcher while a new terminal is
+[connecting](../limitations/microsandbox.md#msb-21--interactive-attach-can-start-a-stopped-vm).
 
 ## Set VM resources
 

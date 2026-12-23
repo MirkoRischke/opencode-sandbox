@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -43,6 +44,10 @@ func Execute(ctx context.Context, command *cobra.Command) int {
 		}
 	}()
 	if err := command.ExecuteContext(ctx); err != nil {
+		var shellExit attachedShellExit
+		if errors.As(err, &shellExit) {
+			return int(shellExit)
+		}
 		e.logger.Error("Invocation failed", "error", err)
 		return 1
 	}

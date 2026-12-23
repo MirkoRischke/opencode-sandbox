@@ -592,6 +592,24 @@ same Microsandbox catalog do not share that lock.
 - Upgrade check: look for an identity-bound operation that refuses to stop a
   running VM or remove a replacement with the same name.
 
+## MSB-21 — Interactive attach can start a stopped VM
+
+**Status:** confirmed in Go SDK/runtime v0.8.7 source.
+
+`Sandbox.AttachWith` prepares the runtime before opening a PTY. Preparation
+can start a stopped VM. `msb exec --tty` also starts a stopped VM. Checking
+status first leaves a race: the original launcher can shut down between the
+check and the terminal operation. `opencode-sandbox attach` checks that the VM
+is running first and accepts this race. If the attach call starts a VM in that
+window, it skips the launcher's guest setup and credential renewal.
+
+- Evidence: [SDK attach implementation](https://github.com/superradcompany/microsandbox/blob/v0.8.7/sdk/rust/lib/sandbox/execution.rs),
+  [runtime preparation](https://github.com/superradcompany/microsandbox/blob/v0.8.7/sdk/rust/lib/sandbox/readiness.rs),
+  and [CLI exec](https://github.com/superradcompany/microsandbox/blob/v0.8.7/crates/cli/lib/commands/exec.rs).
+- Upgrade check: look for a PTY attach operation bound to a live run. Verify
+  that a second terminal can exit without stopping the VM, that owner shutdown
+  disconnects it, and that stopping the VM during attach never starts a new run.
+
 ## Issues needing verification, not confirmed upstream bugs
 
 ### Changing an existing bind target between a file and directory

@@ -51,6 +51,7 @@ inside the guest**, while edits to the mounted workspace appear on the host.
 
 ```sh
 opencode-sandbox                   # Launch for the current directory (Git optional)
+opencode-sandbox attach            # Open another shell in this directory's running VM
 opencode-sandbox --help            # Show launch options and commands
 opencode-sandbox config default    # Print documented launcher defaults
 opencode-sandbox config validate   # Validate without launching or approving

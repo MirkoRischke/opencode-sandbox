@@ -362,21 +362,24 @@ func waitCommandInput(ctx context.Context, done <-chan error) error {
 
 func (s *Sandbox) Open(ctx context.Context, command []string) error {
 	s.log().Info("Attaching guest terminal")
+	// Pass literal arguments, then keep the terminal attached to interactive Bash.
+	args := append([]string{"-c", `(exec -- "$@"); exec bash -i`, "sandbox-startup"}, command...)
+	code, err := attachTerminal(ctx, s.vm, s.guestDir, args)
+	s.log().Info("Guest terminal detached", "exit_code", code, "success", err == nil)
+	if err != nil {
+		return err
+	}
+	return checkExit(code)
+}
+
+func attachTerminal(ctx context.Context, vm *m.Sandbox, guestDir string, args []string) (int, error) {
 	terminalEnv := make(map[string]string)
 	for _, key := range []string{"TERM", "COLORTERM"} {
 		if value := os.Getenv(key); value != "" {
 			terminalEnv[key] = value
 		}
 	}
-	// Pass literal arguments, then keep the terminal attached to interactive Bash.
-	args := append([]string{"-c", `(exec -- "$@"); exec bash -i`, "sandbox-startup"}, command...)
-	code, err := s.vm.AttachWith(ctx, "bash", args,
-		m.WithAttachCwd(s.guestDir), m.WithAttachEnv(terminalEnv))
-	s.log().Info("Guest terminal detached", "exit_code", code, "success", err == nil)
-	if err != nil {
-		return err
-	}
-	return checkExit(code)
+	return vm.AttachWith(ctx, "bash", args, m.WithAttachCwd(guestDir), m.WithAttachEnv(terminalEnv))
 }
 
 func (s *Sandbox) Remove(ctx context.Context) (err error) {

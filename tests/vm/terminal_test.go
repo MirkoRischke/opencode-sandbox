@@ -2,12 +2,68 @@ package sandbox_test
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	m "github.com/superradcompany/microsandbox/sdk/go"
 )
+
+//nolint:paralleltest // runInTerminal parallelizes the parent only.
+func TestAttachOpensShellWithoutTakingOverTheVM(t *testing.T) {
+	if runInTerminal(t) {
+		return
+	}
+	s := startSandbox(t)
+	execInSandbox(t, s, "bash", "-eu", "-c", `cat > /root/.bashrc <<'PROBE'
+[[ $- == *i* ]] || exit 99
+printf '%s\n' "$PWD" > attach-workdir
+exit 23
+PROBE`)
+	vm, err := m.GetSandbox(t.Context(), s.Name)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, vm.Close()) })
+
+	runAttach := func(dir string) (string, error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, buildLauncher(t), "attach")
+		cmd.Dir, cmd.Stdin, cmd.Stdout = dir, os.Stdin, os.Stdout
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		return stderr.String(), err
+	}
+	stderr, err := runAttach(s.Worktree)
+	var exit *exec.ExitError
+	require.ErrorAs(t, err, &exit, "%s", stderr)
+	require.Equal(t, 23, exit.ExitCode(), "%s", stderr)
+	data, err := os.ReadFile(filepath.Join(s.Worktree, "attach-workdir"))
+	require.NoError(t, err)
+	require.Equal(t, "/root/workspace/repo\n", string(data))
+	status, err := vm.Status(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, m.SandboxStatusRunning, status)
+
+	subdir := filepath.Join(s.Worktree, "subdir")
+	require.NoError(t, os.Mkdir(subdir, 0700))
+	stderr, err = runAttach(subdir)
+	require.Error(t, err)
+	require.Contains(t, stderr, "no workspace VM; run opencode-sandbox first")
+
+	require.NoError(t, s.Stop(t.Context()))
+	stderr, err = runAttach(s.Worktree)
+	require.Error(t, err)
+	require.Contains(t, stderr, "workspace VM is stopped; run opencode-sandbox first")
+	status, err = vm.Status(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, m.SandboxStatusStopped, status)
+}
 
 //nolint:paralleltest // runInTerminal parallelizes the parent only.
 func TestGuestTerminalReceivesOnlySelectedHostVariables(t *testing.T) {

@@ -45,7 +45,7 @@ func newCommand(resolveInspection configInspectionInputs) *cobra.Command {
 	root.Flags().StringVar(&awsRole, "aws-role", "", "IAM role ARN to assume for this session (optional)")
 	root.Flags().StringVar(&awsProfile, "aws-profile", "", "Optional host AWS source profile (requires a configured role, --aws-role, or --aws-policy)")
 	root.Flags().StringVar(&awsPolicy, "aws-policy", "", "IAM JSON policy file to scope down the host AWS session")
-	root.AddCommand(newListCommand(), newRemoveCommand(), newPruneCommand(), newConfigCommand(resolveInspection), newDiagnosticsCommand(), newSnapshotCommand(), newSecretCommand(), newGatewayCommand(), newStateCommand())
+	root.AddCommand(newAttachCommand(), newListCommand(), newRemoveCommand(), newPruneCommand(), newConfigCommand(resolveInspection), newDiagnosticsCommand(), newSnapshotCommand(), newSecretCommand(), newGatewayCommand(), newStateCommand())
 	return root
 }
 
@@ -76,8 +76,9 @@ func configureConsoleLogging(cmd *cobra.Command, _ []string) error {
 		e.level.Set(level)
 		e.override = true
 	}
-	// Config inspection, state lookup, and completion bypass trust-dependent logging config.
-	if cmd.Name() == "completion" || cmd.Name() == "__complete" {
+	// Attaching, inspecting config, looking up state, and completing commands
+	// do not need trust-dependent logging config.
+	if cmd.Name() == "attach" || cmd.Name() == "completion" || cmd.Name() == "__complete" {
 		return nil
 	}
 	if parent := cmd.Parent(); parent != nil && (parent.Name() == "config" || parent.Name() == "state" || parent.Name() == "completion") {
