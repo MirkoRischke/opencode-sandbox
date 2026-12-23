@@ -1,7 +1,7 @@
 FROM opencode-sandbox:base
 
 # renovate: datasource=npm depName=@opencode/cli
-ARG OPENCODE_VERSION=2.6.6
+ARG OPENCODE_VERSION=2.6.7
 
 ENV PATH=/root/.opencode/bin:$PATH
 
