@@ -2,7 +2,7 @@
 node = "26"
 go = "1.27.5"
 golangci-lint = "2.16.0"
-hadolint = "2.18.0"
+hadolint = "2.19.0"
 markdownlint-cli2 = "0.25.0"
 microsandbox = "0.8.7"
 
